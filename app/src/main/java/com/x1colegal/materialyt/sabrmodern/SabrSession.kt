@@ -192,7 +192,6 @@ internal class SabrSession(
                     runCatching { refresh() }
                         .onSuccess { refreshed ->
                             pendingPoToken.set(refreshed)
-                            poTokenGeneration.incrementAndGet()
                             AppLog.event("SABR audio definitive PoToken minted during cold start")
                         }
                         .onFailure { AppLog.failure("SABR audio cold-start definitive PoToken", it) }
@@ -208,14 +207,6 @@ internal class SabrSession(
                 activeProtectionStatus >= SabrProtection.ATTESTATION_PENDING ||
                 poTokenRefreshRunning.get()
             )) {
-            pendingPoToken.getAndSet(null)?.let { refreshed ->
-                poToken = refreshed.second
-                attestationStalls = 0
-                dry = 0
-                // Match googlevideo's reference flow: replace only StreamerContext.poToken. The
-                // signed URL, rn, playback cookie and SABR contexts belong to the active exchange.
-                AppLog.event("SABR audio installed asynchronously refreshed streamer-context PoToken generation=${poTokenGeneration.get()}")
-            }
             pendingPlayerRefresh.getAndSet(null)?.let { refreshed ->
                 url = refreshed.url
                 ustreamerConfig = refreshed.ustreamerConfig
@@ -264,6 +255,14 @@ internal class SabrSession(
             // Bind every response to the exact proof generation serialized in its request. A
             // delayed status for an older proof must not trigger another mint after a newer proof
             // has already become active (googlevideo parity).
+            // Install the pending proof after pacing and backoff, at serialization time.
+            pendingPoToken.getAndSet(null)?.let { refreshed ->
+                poToken = refreshed.second
+                val generation = poTokenGeneration.incrementAndGet()
+                attestationStalls = 0
+                dry = 0
+                AppLog.event("SABR audio installed asynchronously refreshed streamer-context PoToken generation=$generation")
+            }
             val requestPoTokenGeneration = poTokenGeneration.get()
             val body = SabrMessages.abrRequest(
                 ustreamerConfig = ustreamerConfig,
@@ -629,7 +628,6 @@ internal class SabrSession(
                             runCatching { refresh() }
                                 .onSuccess { refreshed ->
                                     pendingPoToken.set(refreshed)
-                                    poTokenGeneration.incrementAndGet()
                                 }
                                 .onFailure { AppLog.failure("SABR audio asynchronous streaming PoToken refresh", it) }
                             poTokenRefreshRunning.set(false)

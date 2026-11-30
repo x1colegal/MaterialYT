@@ -211,7 +211,6 @@ internal class SabrVideoSession(
                     runCatching { refresh() }
                         .onSuccess { refreshed ->
                             pendingPoToken.set(refreshed)
-                            poTokenGeneration.incrementAndGet()
                             AppLog.event("SABR video definitive PoToken minted during cold start")
                         }
                         .onFailure { AppLog.failure("SABR video cold-start definitive PoToken", it) }
@@ -227,13 +226,6 @@ internal class SabrVideoSession(
                 activeProtectionStatus >= SabrProtection.ATTESTATION_PENDING ||
                 poTokenRefreshRunning.get()
             )) {
-            pendingPoToken.getAndSet(null)?.let { refreshed ->
-                poToken = refreshed.second
-                attestationStalls = 0
-                dry = 0
-                // Keep URL, rn, cookie and contexts; only the streamer-context proof rotates.
-                AppLog.event("SABR video installed asynchronously refreshed streamer-context PoToken generation=${poTokenGeneration.get()}")
-            }
             pendingPlayerRefresh.getAndSet(null)?.let { refreshed ->
                 url = refreshed.url
                 ustreamerConfig = refreshed.ustreamerConfig
@@ -294,6 +286,14 @@ internal class SabrVideoSession(
             // The protection status in the response describes the proof serialized below. A new
             // proof may finish minting while this HTTP request is in flight, so retain its exact
             // generation and ignore a delayed status for the superseded proof (googlevideo parity).
+            // Install the pending proof after pacing and backoff, at serialization time.
+            pendingPoToken.getAndSet(null)?.let { refreshed ->
+                poToken = refreshed.second
+                val generation = poTokenGeneration.incrementAndGet()
+                attestationStalls = 0
+                dry = 0
+                AppLog.event("SABR video installed asynchronously refreshed streamer-context PoToken generation=$generation")
+            }
             val requestPoTokenGeneration = poTokenGeneration.get()
             val body = SabrMessages.abrRequestVideo(
                 ustreamerConfig = ustreamerConfig,
@@ -806,7 +806,6 @@ internal class SabrVideoSession(
                             runCatching { refresh() }
                                 .onSuccess { refreshed ->
                                     pendingPoToken.set(refreshed)
-                                    poTokenGeneration.incrementAndGet()
                                 }
                                 .onFailure { AppLog.failure("SABR video asynchronous streaming PoToken refresh", it) }
                             poTokenRefreshRunning.set(false)

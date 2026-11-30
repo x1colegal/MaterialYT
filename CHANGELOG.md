@@ -2,6 +2,11 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.6] - 2026-11-30
+
+### Fixed
+- Install pending SABR PoTokens after backoff, just before serializing audio and video requests, so each request's logged generation matches the token it sent.
+
 ## [8.5] - 2026-11-23
 
 ### Added

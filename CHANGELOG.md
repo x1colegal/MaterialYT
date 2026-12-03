@@ -2,10 +2,21 @@
 
 All notable changes to MaterialYT are documented in this file.
 
-## [8.6] - 2026-11-30
+## [8.6] - 2026-12-03
+
+### Added
+- Show channel subscriber count below the channel name in the video player (phone & tablet layouts) and update the subscriber count immediately (+1 / -1) upon successful subscribe/unsubscribe in both `VideoScreen` and `ChannelScreen`.
 
 ### Fixed
+- Extract channel subscriber counts from `pageHeaderRenderer` (`contentMetadataViewModel.metadataRows`) when `subscriberCountText` is absent so `ChannelScreen` displays subscribers on modern YouTube channel headers.
+- Fall back to `channelInfo.channelId` / `interactions.channelId` when opening a channel from the video player if `videoMetadata.authorUrl` is blank.
 - Install pending SABR PoTokens after backoff, just before serializing audio and video requests, so each request's logged generation matches the token it sent.
+- Prevent async `protection=2` (`pendingPlayerRefresh`) from racing with or overwriting synchronous `protection=3` session rebuilds via `playerRefreshEpoch`.
+- Wait for `consecutivePendingResponses >= 4` before triggering an async `refreshPlayer` on `protection=2` so the active session's `StreamerContext` PoToken refresh has time to transition to `protection=1` without invalidating BotGuard prematurely.
+- Cap post-refresh `protection=3` retries (`coerceAtMost(3L)`) once `MAX_PROTECTION_SESSION_REFRESHES` is exhausted so playback fails fast instead of stalling for ~20s.
+- Normalize localized subscriber counts (`mil`/`mi`/`bi`/`inscritos`) to English in `VideoScreen` and `ChannelScreen`.
+- Clear `pendingPoToken` and guard async PoToken refreshes by `playerRefreshEpoch` during `protection=3` session rebuilds so stale tokens do not overwrite fresh sessions.
+- Alternate WEB SABR GVS PoToken binding (`datasync`/`visitor` vs `video`) on `protection=3` session rebuilds.
 
 ## [8.5] - 2026-11-23
 

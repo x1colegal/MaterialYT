@@ -170,6 +170,7 @@ data class VideoInteractionState(
     val likeText: String = "",
     val related: List<FeedItem> = emptyList(),
     val relatedContinuation: String? = null,
+    val subscriberText: String = "",
 )
 
 private fun isOriginalAudioTrack(audioTrack: JSONObject?, trackName: String, xtags: String): Boolean {
@@ -252,6 +253,8 @@ object YouTubeRepository {
     private val clientVersions = mutableMapOf<String, String>()
     private val visitorData = mutableMapOf<String, String>()
     private val standaloneWebVisitors = mutableMapOf<String, Pair<Long, String>>()
+    private val webStreamingBindingOverrides = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val webGvsRefreshAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val bootstrapCache = mutableMapOf<String, Pair<Long, Bootstrap>>()
     private val feedGeneration = AtomicLong(0L)
     private val sessionOwnedCommentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -1113,8 +1116,24 @@ object YouTubeRepository {
         val banner = findObject(root, "banner")?.let(::findLargestAvatar).orEmpty()
             .ifBlank { findObject(root, "bannerImage")?.let(::findLargestAvatar).orEmpty() }
         val description = metadata?.optString("description").orEmpty()
-        val subscribers = findString(root, "subscriberCountText").orEmpty()
+        val subscribersRaw = findString(root, "subscriberCountText").orEmpty()
             .ifBlank { text(findObject(root, "subscriberCountText")) ?: "" }
+            .ifBlank {
+                findObject(header ?: root, "contentMetadataViewModel")
+                    ?.optJSONObject("contentMetadataViewModel")
+                    ?.optJSONArray("metadataRows")?.let { rows ->
+                        (0 until rows.length()).asSequence().flatMap { rowIndex ->
+                            rows.optJSONObject(rowIndex)?.optJSONArray("metadataParts")?.let { parts ->
+                                (0 until parts.length()).asSequence().mapNotNull { partIndex ->
+                                    parts.optJSONObject(partIndex)?.opt("text")?.let(::text)
+                                }
+                            } ?: emptySequence()
+                        }.firstOrNull {
+                            it.contains("subscriber", ignoreCase = true) || it.contains("inscrit", ignoreCase = true)
+                        }
+                    }.orEmpty()
+            }
+        val subscribers = subscribersRaw.takeIf(String::isNotBlank)?.let { englishCountLabel(it, "subscribers", "") }.orEmpty()
         val upcomingItems = when (tab) {
             "shorts" -> emptyList()
             "live", "streams" -> runCatching {
@@ -3118,26 +3137,32 @@ object YouTubeRepository {
         cpnOverride: String? = null,
         adPlayback: Boolean = false,
         forceFreshPoToken: Boolean = false,
+        alternateGvsBinding: Boolean = false,
     ): JSONObject {
         val clientName = "WEB"
         val clientId = "1"
         val origin = "https://www.youtube.com"
         val showInitialProgress = reloadToken == null && !adPlayback &&
             !PlaybackLoadStatus.hasPlaybackStarted(videoId)
+        if (reloadToken == null && !adPlayback && !forceFreshPoToken) {
+            webGvsRefreshAttempts.remove(videoId)
+        }
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Preparing WEB session…")
         val bootstrap = bootstrap(origin, clientName)
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Preparing playback proof…")
         val requestedVisitor = standaloneWebVisitorData()
         val authenticated = cookies(origin).let { "SAPISID=" in it || "__Secure-3PAPISID=" in it }
+        val useVideoGvs = if (alternateGvsBinding) !bootstrap.gvsBindToVideoId else bootstrap.gvsBindToVideoId
         val streamingBinding = when {
-            bootstrap.gvsBindToVideoId -> videoId
+            useVideoGvs -> videoId
             authenticated -> bootstrap.dataSyncId.takeIf(String::isNotBlank)
                 ?: error("Signed-in WEB SABR session did not expose DATASYNC_ID")
             else -> requestedVisitor
         }
+        webStreamingBindingOverrides[videoId] = streamingBinding
         AppLog.event(
             "WEB PoToken binding player=video gvs=${when {
-                bootstrap.gvsBindToVideoId -> "video"
+                useVideoGvs -> "video"
                 authenticated -> "datasync"
                 else -> "visitor"
             }}"
@@ -3269,7 +3294,8 @@ object YouTubeRepository {
         check(info.clientId == 1) { "SABR PoToken refresh is only supported by the WEB playback client" }
         val visitor = info.poTokenVisitorData.takeIf(String::isNotBlank)
             ?: error("WEB SABR session has no PoToken visitor binding")
-        val binding = info.poTokenStreamingBinding.takeIf(String::isNotBlank)
+        val binding = (webStreamingBindingOverrides[info.videoId] ?: info.poTokenStreamingBinding)
+            .takeIf(String::isNotBlank)
             ?: error("WEB SABR session has no streaming PoToken binding")
         val refreshed = WebPoTokenProvider.get(
             info.videoId,
@@ -3298,7 +3324,9 @@ object YouTubeRepository {
         check(info.clientId == 1) { "Ad playback refresh is only supported by the WEB playback client" }
         val originalCpn = if (forceFreshCpn) null else info.serverAbrStreamingUrl.toHttpUrlOrNull()?.queryParameter("cpn")
         var response = if (forceFreshCpn) {
-            webPoPlayer(info.videoId, forceFreshPoToken = true)
+            val attempt = (webGvsRefreshAttempts[info.videoId] ?: 0) + 1
+            webGvsRefreshAttempts[info.videoId] = attempt
+            webPoPlayer(info.videoId, forceFreshPoToken = true, alternateGvsBinding = attempt % 2 == 1)
         } else {
             var res = webPoPlayer(info.videoId, cpnOverride = originalCpn, adPlayback = true, forceFreshPoToken = false)
             if (res.optJSONObject("playabilityStatus")?.optString("status") != "OK") {
@@ -3511,7 +3539,12 @@ object YouTubeRepository {
         // Never scan the entire /next response for this value: related-video renderers also
         // contain Like accessibility labels and can replace the current video's count.
         val likeText = findLikeText(primary).orEmpty().ifBlank { videoDetails(videoId)?.likeText.orEmpty() }
-        return VideoInteractionState(rating, subscribed, channelId, likeText, related, relatedContinuation)
+        val subscriberTextRaw = (text(owner?.opt("subscriberCountText"))
+            ?: text(subscribeRenderer?.opt("longSubscriberCountText"))
+            ?: text(subscribeRenderer?.opt("subscriberCountText"))
+            ?: text(subscribeRenderer?.opt("shortSubscriberCountText"))).orEmpty()
+        val subscriberText = subscriberTextRaw.takeIf(String::isNotBlank)?.let { englishCountLabel(it, "subscribers", "") }.orEmpty()
+        return VideoInteractionState(rating, subscribed, channelId, likeText, related, relatedContinuation, subscriberText)
     }
 
     fun relatedVideosPage(continuation: String): RelatedVideoPage {
@@ -4360,8 +4393,9 @@ object YouTubeRepository {
         val count = value.trim().ifBlank { fallback }
             .replace(Regex("(?i)\\s*(mil)\\b"), "K")
             .replace(Regex("(?i)\\s*(mi|milh(?:ão|ões))\\b"), "M")
+            .replace(Regex("(?i)\\s*(bi|bilh(?:ão|ões))\\b"), "B")
             .replace(',', '.')
-            .replace(Regex("(?i)\\s*(likes?|curtidas?|comments?|comentários?)\\s*$"), "")
+            .replace(Regex("(?i)\\s*(?:de\\s+)?(?:likes?|curtidas?|comments?|comentários?|subscribers?|inscritos?)\\s*$"), "")
             .trim().ifBlank { fallback }
         return "$count ${if (count == "1") label.removeSuffix("s") else label}"
     }

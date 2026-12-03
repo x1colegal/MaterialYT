@@ -180,6 +180,7 @@ internal class SabrSession(
         val poTokenRefreshRunning = java.util.concurrent.atomic.AtomicBoolean(false)
         val pendingPlayerRefresh = java.util.concurrent.atomic.AtomicReference<SabrRefreshedPlayer?>(null)
         val playerRefreshRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+        val playerRefreshEpoch = java.util.concurrent.atomic.AtomicLong(0L)
         val poTokenGeneration = java.util.concurrent.atomic.AtomicLong(0L)
         var protectionRejectCount = 0L
 
@@ -394,6 +395,9 @@ internal class SabrSession(
             if (protStatus == SabrProtection.ATTESTATION_REQUIRED &&
                 config.refreshPlayer != null && protectionSessionRefreshes < MAX_PROTECTION_SESSION_REFRESHES) {
                 protectionSessionRefreshes++
+                playerRefreshEpoch.incrementAndGet()
+                pendingPlayerRefresh.set(null)
+                pendingPoToken.set(null)
                 AppLog.event(
                     "SABR audio rebuilding rejected protection session " +
                         "attempt=$protectionSessionRefreshes serverMaxRetries=$protMaxRetries",
@@ -431,7 +435,8 @@ internal class SabrSession(
                 }
             }
             if (protStatus == SabrProtection.ATTESTATION_REQUIRED) {
-                val allowedRetries = protMaxRetries.takeIf { it > 0L } ?: 5L
+                val baseRetries = protMaxRetries.takeIf { it > 0L } ?: 5L
+                val allowedRetries = if (protectionSessionRefreshes >= MAX_PROTECTION_SESSION_REFRESHES) baseRetries.coerceAtMost(3L) else baseRetries
                 if (protectionRejectCount >= allowedRetries) {
                     failStream("stream protection rejected after $protectionRejectCount attempts", stall = true)
                     return
@@ -624,10 +629,11 @@ internal class SabrSession(
                 config.refreshPoToken?.let { refresh ->
                     lastProtectionRefreshAt = System.currentTimeMillis()
                     if (poTokenRefreshRunning.compareAndSet(false, true)) {
+                        val refreshEpoch = playerRefreshEpoch.get()
                         Thread({
                             runCatching { refresh() }
                                 .onSuccess { refreshed ->
-                                    pendingPoToken.set(refreshed)
+                                    if (playerRefreshEpoch.get() == refreshEpoch) pendingPoToken.set(refreshed)
                                 }
                                 .onFailure { AppLog.failure("SABR audio asynchronous streaming PoToken refresh", it) }
                             poTokenRefreshRunning.set(false)
@@ -664,16 +670,19 @@ internal class SabrSession(
                 continue
             }
             val refreshPlayer = config.refreshPlayer
-            if (protStatus == SabrProtection.ATTESTATION_PENDING && consecutivePendingResponses >= 2 &&
+            if (protStatus == SabrProtection.ATTESTATION_PENDING && consecutivePendingResponses >= 4 &&
                 refreshPlayer != null && midStreamRefreshes < MAX_MIDSTREAM_REFRESHES &&
                 pendingPlayerRefresh.get() == null && playerRefreshRunning.compareAndSet(false, true)
             ) {
                 midStreamRefreshes++
                 val attempt = midStreamRefreshes
+                val refreshEpoch = playerRefreshEpoch.get()
                 AppLog.event("SABR audio refreshing player session asynchronously protStatus=$protStatus consecutive=$consecutivePendingResponses attempt=$attempt")
                 Thread({
                     runCatching { refreshPlayer() }
-                        .onSuccess { refreshed -> pendingPlayerRefresh.set(refreshed) }
+                        .onSuccess { refreshed ->
+                            if (playerRefreshEpoch.get() == refreshEpoch) pendingPlayerRefresh.set(refreshed)
+                        }
                         .onFailure { AppLog.failure("SABR audio async player refresh", it) }
                     playerRefreshRunning.set(false)
                 }, "materialyt-audio-refresh-${config.mediaId}").apply { isDaemon = true; start() }

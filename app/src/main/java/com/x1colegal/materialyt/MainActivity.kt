@@ -3716,14 +3716,23 @@ private fun displayPublishedDate(value: String?): String? {
     return stripped.ifBlank { clean }
 }
 
+private fun adjustCountText(text: String, delta: Int): String {
+    if (delta == 0) return text
+    val match = Regex("^([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(\\s+.*)?$").matchEntire(text.trim()) ?: return text
+    val numberPart = match.groupValues[1]
+    val suffixPart = match.groupValues[2]
+    val count = numberPart.replace(",", "").toLongOrNull() ?: return text
+    val formatted = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format((count + delta).coerceAtLeast(0L))
+    return formatted + suffixPart
+}
+
 private fun optimisticLikeText(text: String, previous: VideoRating, next: VideoRating): String {
     val delta = (if (next == VideoRating.LIKE) 1 else 0) - (if (previous == VideoRating.LIKE) 1 else 0)
-    if (delta == 0) return text
-    val trimmed = text.trim()
-    if (!Regex("^[0-9]{1,3}(?:,[0-9]{3})*$|^[0-9]+$").matches(trimmed)) return text
-    val count = trimmed.replace(",", "").toLongOrNull() ?: return text
-    return java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format((count + delta).coerceAtLeast(0L))
+    return adjustCountText(text, delta)
 }
+
+private fun optimisticSubscriberText(text: String, subscribed: Boolean): String =
+    adjustCountText(text, if (subscribed) 1 else -1)
 
 private fun descriptionText(raw: String): String {
     if (!Regex("<[/!a-zA-Z][^>]*>").containsMatchIn(raw)) return raw
@@ -4369,7 +4378,11 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                                 subscriptionBusy = true
                                 scope.launch {
                                     runCatching { withContext(Dispatchers.IO) { YouTubeRepository.setSubscription(data.id, !previous) } }
-                                        .onSuccess { subscribed = !previous }
+                                        .onSuccess {
+                                            val next = !previous
+                                            subscribed = next
+                                            channel = channel?.let { it.copy(subscribers = optimisticSubscriberText(it.subscribers, next)) }
+                                        }
                                         .onFailure { android.widget.Toast.makeText(activity, it.message ?: "Could not update subscription", android.widget.Toast.LENGTH_SHORT).show() }
                                     subscriptionBusy = false
                                 }
@@ -6220,6 +6233,12 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
         subscriptionBusy = true
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { YouTubeRepository.setSubscription(previous.channelId, next) } }
+                .onSuccess {
+                    interactions = interactions.copy(
+                        subscribed = next,
+                        subscriberText = optimisticSubscriberText(previous.subscriberText, next),
+                    )
+                }
                 .onFailure { interactions = previous; AppLog.failure("video subscription channel=${previous.channelId}", it); android.widget.Toast.makeText(context, it.message ?: "Could not update subscription", android.widget.Toast.LENGTH_SHORT).show() }
             subscriptionBusy = false
         }
@@ -6505,9 +6524,11 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                             item { VideoActionButton(Icons.Default.PlaylistAdd, "Save") { showSavePlaylist = true } }
                         }
                         HorizontalDivider()
-                        Row(Modifier.fillMaxWidth().clickable(enabled = onOpenChannel != null && !videoMetadata?.authorUrl.isNullOrBlank()) {
-                            val target = videoMetadata?.authorUrl
-                            if (!target.isNullOrBlank()) { onOpenChannel?.invoke(target) }
+                        val phoneChannelTarget = videoMetadata?.authorUrl?.takeIf { it.isNotBlank() }
+                            ?: channelInfo?.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
+                            ?: interactions.channelId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
+                        Row(Modifier.fillMaxWidth().clickable(enabled = onOpenChannel != null && phoneChannelTarget != null) {
+                            phoneChannelTarget?.let { onOpenChannel?.invoke(it) }
                         }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             val avatar = channelInfo?.thumbnail?.takeIf { it.isNotBlank() } ?: videoMetadata?.authorAvatar
                             if (!avatar.isNullOrBlank()) AsyncImage(avatar, null, Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -6519,6 +6540,9 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
+                                if (interactions.subscriberText.isNotBlank()) {
+                                    Text(interactions.subscriberText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                             if (!isOwnChannel) Button(onClick = { updateSubscription() }, enabled = !subscriptionBusy && interactions.channelId.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = if (interactions.subscribed) MaterialTheme.colorScheme.surfaceVariant else ComposeColor(0xFFFF0000), contentColor = if (interactions.subscribed) MaterialTheme.colorScheme.onSurfaceVariant else ComposeColor.White), contentPadding = PaddingValues(horizontal = 14.dp)) { Text(if (interactions.subscribed) "Subscribed" else "Subscribe") }
                         }
@@ -6703,7 +6727,10 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                                     item { VideoActionButton(Icons.Default.PlaylistAdd, "Save") { showSavePlaylist = true } }
                                 }
                                 HorizontalDivider()
-                                Row(Modifier.fillMaxWidth().clickable(enabled = onOpenChannel != null && !videoMetadata?.authorUrl.isNullOrBlank()) { val target = videoMetadata?.authorUrl; if (!target.isNullOrBlank()) { onOpenChannel?.invoke(target) } }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val tabletChannelTarget = videoMetadata?.authorUrl?.takeIf { it.isNotBlank() }
+                                    ?: channelInfo?.channelId?.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
+                                    ?: interactions.channelId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/channel/$it" }
+                                Row(Modifier.fillMaxWidth().clickable(enabled = onOpenChannel != null && tabletChannelTarget != null) { tabletChannelTarget?.let { onOpenChannel?.invoke(it) } }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val avatar = channelInfo?.thumbnail?.takeIf { it.isNotBlank() } ?: videoMetadata?.authorAvatar
                                     if (!avatar.isNullOrBlank()) AsyncImage(avatar, null, Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop) else Surface(Modifier.size(42.dp), CircleShape, color = MaterialTheme.colorScheme.primaryContainer) { Icon(Icons.Default.Person, null, Modifier.padding(9.dp)) }
                                     Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
@@ -6713,6 +6740,9 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
+                                        if (interactions.subscriberText.isNotBlank()) {
+                                            Text(interactions.subscriberText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     if (!isOwnChannel) Button(onClick = { updateSubscription() }, enabled = !subscriptionBusy && interactions.channelId.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = if (interactions.subscribed) MaterialTheme.colorScheme.surfaceVariant else ComposeColor(0xFFFF0000), contentColor = if (interactions.subscribed) MaterialTheme.colorScheme.onSurfaceVariant else ComposeColor.White), contentPadding = PaddingValues(horizontal = 14.dp)) { Text(if (interactions.subscribed) "Subscribed" else "Subscribe") }
                                 }

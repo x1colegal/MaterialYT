@@ -253,8 +253,6 @@ object YouTubeRepository {
     private val clientVersions = mutableMapOf<String, String>()
     private val visitorData = mutableMapOf<String, String>()
     private val standaloneWebVisitors = mutableMapOf<String, Pair<Long, String>>()
-    private val webStreamingBindingOverrides = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val webGvsRefreshAttempts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val bootstrapCache = mutableMapOf<String, Pair<Long, Bootstrap>>()
     private val feedGeneration = AtomicLong(0L)
     private val sessionOwnedCommentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -3137,32 +3135,26 @@ object YouTubeRepository {
         cpnOverride: String? = null,
         adPlayback: Boolean = false,
         forceFreshPoToken: Boolean = false,
-        alternateGvsBinding: Boolean = false,
     ): JSONObject {
         val clientName = "WEB"
         val clientId = "1"
         val origin = "https://www.youtube.com"
         val showInitialProgress = reloadToken == null && !adPlayback &&
             !PlaybackLoadStatus.hasPlaybackStarted(videoId)
-        if (reloadToken == null && !adPlayback && !forceFreshPoToken) {
-            webGvsRefreshAttempts.remove(videoId)
-        }
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Preparing WEB session…")
         val bootstrap = bootstrap(origin, clientName)
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Preparing playback proof…")
         val requestedVisitor = standaloneWebVisitorData()
         val authenticated = cookies(origin).let { "SAPISID=" in it || "__Secure-3PAPISID=" in it }
-        val useVideoGvs = if (alternateGvsBinding) !bootstrap.gvsBindToVideoId else bootstrap.gvsBindToVideoId
         val streamingBinding = when {
-            useVideoGvs -> videoId
+            bootstrap.gvsBindToVideoId -> videoId
             authenticated -> bootstrap.dataSyncId.takeIf(String::isNotBlank)
                 ?: error("Signed-in WEB SABR session did not expose DATASYNC_ID")
             else -> requestedVisitor
         }
-        webStreamingBindingOverrides[videoId] = streamingBinding
         AppLog.event(
             "WEB PoToken binding player=video gvs=${when {
-                useVideoGvs -> "video"
+                bootstrap.gvsBindToVideoId -> "video"
                 authenticated -> "datasync"
                 else -> "visitor"
             }}"
@@ -3294,8 +3286,7 @@ object YouTubeRepository {
         check(info.clientId == 1) { "SABR PoToken refresh is only supported by the WEB playback client" }
         val visitor = info.poTokenVisitorData.takeIf(String::isNotBlank)
             ?: error("WEB SABR session has no PoToken visitor binding")
-        val binding = (webStreamingBindingOverrides[info.videoId] ?: info.poTokenStreamingBinding)
-            .takeIf(String::isNotBlank)
+        val binding = info.poTokenStreamingBinding.takeIf(String::isNotBlank)
             ?: error("WEB SABR session has no streaming PoToken binding")
         val refreshed = WebPoTokenProvider.get(
             info.videoId,
@@ -3324,9 +3315,7 @@ object YouTubeRepository {
         check(info.clientId == 1) { "Ad playback refresh is only supported by the WEB playback client" }
         val originalCpn = if (forceFreshCpn) null else info.serverAbrStreamingUrl.toHttpUrlOrNull()?.queryParameter("cpn")
         var response = if (forceFreshCpn) {
-            val attempt = (webGvsRefreshAttempts[info.videoId] ?: 0) + 1
-            webGvsRefreshAttempts[info.videoId] = attempt
-            webPoPlayer(info.videoId, forceFreshPoToken = true, alternateGvsBinding = attempt % 2 == 1)
+            webPoPlayer(info.videoId, forceFreshPoToken = true)
         } else {
             var res = webPoPlayer(info.videoId, cpnOverride = originalCpn, adPlayback = true, forceFreshPoToken = false)
             if (res.optJSONObject("playabilityStatus")?.optString("status") != "OK") {

@@ -323,11 +323,12 @@ private class BotGuardRuntime(
         @JavascriptInterface fun initialized() { ready.complete(Unit) }
 
         @JavascriptInterface fun token(identifier: String, bytes: String) {
-            // BgUtils/SmartTube keep standard Base64 padding and only switch to the URL-safe
-            // alphabet. Removing '=' changes the WebPo token accepted by the player endpoint.
+            // YouTube player/SABR expects unpadded URL-safe Base64 (RFC 4648 §5 without '=');
+            // 94/95-byte BotGuard outputs padded to 128 chars were rejected while 93-byte (124-char)
+            // outputs without padding succeeded.
             val encoded = Base64.encodeToString(
                 bytes.split(',').filter { it.isNotBlank() }.map { it.toInt().toByte() }.toByteArray(),
-                Base64.URL_SAFE or Base64.NO_WRAP
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
             )
             synchronized(mintResults) { mintResults.remove(identifier) }?.complete(encoded)
         }

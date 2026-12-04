@@ -2,6 +2,12 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.7] - 2026-12-03
+
+### Fixed
+- Encode minted WEB PoTokens with `Base64.NO_PADDING` (`Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING`) so 94/95-byte BotGuard tokens without natural mod-3 alignment are not rejected by `/youtubei/v1/player` and `googlevideo`.
+- Keep all `protection=3` SABR rebuilds on `gvs=video` when `html5_generate_content_po_token=true` instead of alternating to `datasync`, and automatically fall back to DASH/`playerStreams` at the current playback position if SABR still exhausts all `protection=3` retries.
+
 ## [8.6] - 2026-12-03
 
 ### Added

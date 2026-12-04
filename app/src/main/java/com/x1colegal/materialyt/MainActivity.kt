@@ -5603,6 +5603,8 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
     var speed by remember { mutableFloatStateOf(1f) }
     var playerGeneration by remember { mutableIntStateOf(0) }
     var decoderRecoveryPosition by remember(videoId) { mutableStateOf<Long?>(null) }
+    var sabrFallbackToDirect by remember(videoId) { mutableStateOf(false) }
+    var playbackTrigger by remember(videoId) { mutableStateOf(0) }
     var initialStartApplied by remember(videoId) { mutableStateOf(false) }
     val player = remember(playerGeneration) { PlayerFactory.bufferedPlayer(context).also(onPlayer) }
     var isMinimized by remember { mutableStateOf(false) }
@@ -5905,6 +5907,13 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                     AppLog.event("video decoder restart video=$videoId position=${decoderRecoveryPosition} codec=${selectedStream?.codec}")
                     PlaybackLoadStatus.show(videoId, "Restarting video decoder…")
                     playerGeneration++
+                } else if (selectedStream?.sabrFormat != null && !sabrFallbackToDirect) {
+                    decoderRecoveryPosition = player.currentPosition.coerceAtLeast(playerPosition)
+                    sabrFallbackToDirect = true
+                    error = null
+                    AppLog.event("SABR playback fallback video=$videoId position=$decoderRecoveryPosition reason=${cause.cause?.message ?: cause.errorCodeName}")
+                    PlaybackLoadStatus.show(videoId, "Switching to fallback stream…")
+                    playbackTrigger++
                 } else {
                     error = "${cause.errorCodeName}: ${cause.cause?.message ?: cause.localizedMessage}"
                 }
@@ -6009,7 +6018,6 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
             .onSuccess { channelInfo = it }
             .onFailure { AppLog.failure("video channel metadata video=$videoId", it) }
     }
-    var playbackTrigger by remember(videoId) { mutableStateOf(0) }
     LaunchedEffect(videoId, videoMetadata?.isUpcoming, videoMetadata?.isLive) {
         if (videoMetadata?.isUpcoming == true && videoMetadata?.isLive != true) {
             while (isActive && videoMetadata?.isUpcoming == true && videoMetadata?.isLive != true) {
@@ -6068,12 +6076,12 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
         player.stop(); player.clearMediaItems(); availableStreams = emptyList(); audioStreams = emptyList(); selectedStream = null; selectedAudio = null; sabrPlayback = null; visionOsPlayback = null; error = null
         val isKnownLive = videoMetadata?.isLive == true || cachedDetails?.isLive == true
         val initialTransport = if (isKnownLive) liveTransport else vodTransport
-        var useSabrPath = initialTransport == VodTransport.SABR
+        var useSabrPath = !sabrFallbackToDirect && initialTransport == VodTransport.SABR
         if (!useSabrPath) {
             runCatching { withContext(Dispatchers.IO) { YouTubeRepository.visionOsVodPlayback(videoId) } }.onSuccess { extracted ->
                 YouTubeRepository.videoDetails(videoId)?.let { videoMetadata = stableMetadata(it) }
-                val activeTransport = if (extracted.isLive) liveTransport else vodTransport
-                if (activeTransport == VodTransport.SABR) {
+                val activeTransport = if (sabrFallbackToDirect) VodTransport.DASH else if (extracted.isLive) liveTransport else vodTransport
+                if (!sabrFallbackToDirect && activeTransport == VodTransport.SABR) {
                     useSabrPath = true
                 } else if (activeTransport == VodTransport.HLS) {
                     if (extracted.hlsManifestUrl.isBlank()) {
@@ -6164,7 +6172,7 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                 }
             }
         }
-        if (useSabrPath && availableStreams.isEmpty() && videoMetadata?.isUpcoming != true) {
+        if ((useSabrPath || sabrFallbackToDirect) && availableStreams.isEmpty() && videoMetadata?.isUpcoming != true) {
             runCatching { withContext(Dispatchers.IO) { YouTubeRepository.playerStreams(videoId) } }.onSuccess { extracted ->
                 audioStreams = extracted.filter { it.audio }.map { PlayerChoice(it.url, it.codec, 0, 0, it.bitrate, false, it.audioTrackName, it.audioTrackId, it.originalAudio, isLive = it.isLive) }
                 selectedAudio = selectAudioStream(audioStreams, audioCodec)

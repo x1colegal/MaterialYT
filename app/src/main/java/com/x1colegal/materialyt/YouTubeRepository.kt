@@ -3146,21 +3146,21 @@ object YouTubeRepository {
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Preparing playback proof…")
         val requestedVisitor = standaloneWebVisitorData()
         val authenticated = cookies(origin).let { "SAPISID=" in it || "__Secure-3PAPISID=" in it }
-        val streamingBinding = when {
-            bootstrap.gvsBindToVideoId -> videoId
+        val sessionBinding = when {
             authenticated -> bootstrap.dataSyncId.takeIf(String::isNotBlank)
                 ?: error("Signed-in WEB SABR session did not expose DATASYNC_ID")
             else -> requestedVisitor
         }
+        val streamingBinding = if (bootstrap.gvsBindToVideoId) videoId else sessionBinding
         AppLog.event(
-            "WEB PoToken binding player=video gvs=${when {
+            "WEB PoToken binding player=${if (authenticated) "datasync" else "visitor"} gvs=${when {
                 bootstrap.gvsBindToVideoId -> "video"
                 authenticated -> "datasync"
                 else -> "visitor"
             }}"
         )
         var token = if (reloadToken == null && !adPlayback && !forceFreshPoToken) {
-            // YouTube WEB starts with a lightweight content-bound cold proof while BotGuard and
+            // YouTube WEB starts with a lightweight cold proof while BotGuard and
             // GenerateIT prepare the definitive minter in parallel. UMP status 2 then triggers the
             // normal refresh callback, which replaces only StreamerContext.poToken.
             WebPoTokenProvider.getOrColdStart(
@@ -3169,6 +3169,7 @@ object YouTubeRepository {
                 streamingBinding,
                 origin,
                 WEB_PLAYER_UA,
+                playerContentBinding = sessionBinding,
             )
         } else {
             WebPoTokenProvider.get(
@@ -3178,6 +3179,7 @@ object YouTubeRepository {
                 origin,
                 WEB_PLAYER_UA,
                 forceFreshChallenge = forceFreshPoToken,
+                playerContentBinding = sessionBinding,
             )
         }
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Loading player JavaScript…")
@@ -3253,6 +3255,7 @@ object YouTubeRepository {
                 streamingBinding,
                 origin,
                 WEB_PLAYER_UA,
+                playerContentBinding = sessionBinding,
             )?.let { definitive ->
                 token = definitive
                 AppLog.event("WEB PoToken definitive proof installed before first SABR request video=$videoId")

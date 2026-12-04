@@ -66,6 +66,7 @@ object WebPoTokenProvider {
         streamingContentBinding: String,
         origin: String = "https://www.youtube.com",
         userAgent: String = YouTubeRepository.WEB_PLAYER_UA,
+        playerContentBinding: String = videoId,
     ): WebPoTokenSession {
         require(requestedVisitorData.isNotBlank()) { "YouTube returned empty visitorData" }
         val cookies = YouTubeRepository.cookies(origin)
@@ -76,7 +77,7 @@ object WebPoTokenProvider {
             }
         }
         if (readyRuntime != null) {
-            return get(videoId, requestedVisitorData, streamingContentBinding, origin, userAgent)
+            return get(videoId, requestedVisitorData, streamingContentBinding, origin, userAgent, playerContentBinding = playerContentBinding)
         }
 
         val shouldPrepare = synchronized(lock) {
@@ -89,7 +90,7 @@ object WebPoTokenProvider {
         if (shouldPrepare) {
             Thread({
                 runCatching {
-                    get(videoId, requestedVisitorData, streamingContentBinding, origin, userAgent)
+                    get(videoId, requestedVisitorData, streamingContentBinding, origin, userAgent, playerContentBinding = playerContentBinding)
                 }.onSuccess {
                     AppLog.event("WEB PoToken definitive minter prepared after cold start video=$videoId")
                 }.onFailure {
@@ -101,12 +102,14 @@ object WebPoTokenProvider {
             }, "materialyt-web-pot-cold-$videoId").apply { isDaemon = true; start() }
         }
 
-        val playerToken = createColdStartToken(videoId)
-        val streamingToken = if (streamingContentBinding == videoId) playerToken
-            else createColdStartToken(streamingContentBinding)
+        val safePlayerColdBinding = if (playerContentBinding.toByteArray(Charsets.UTF_8).size <= 247) playerContentBinding else videoId
+        val safeStreamingColdBinding = if (streamingContentBinding.toByteArray(Charsets.UTF_8).size <= 247) streamingContentBinding else videoId
+        val playerToken = createColdStartToken(safePlayerColdBinding)
+        val streamingToken = if (safeStreamingColdBinding == safePlayerColdBinding) playerToken
+            else createColdStartToken(safeStreamingColdBinding)
         AppLog.event(
             "WEB PoToken cold start video=$videoId player=${playerToken.length} " +
-                "streaming=${streamingToken.length} sameBinding=${streamingContentBinding == videoId}"
+                "streaming=${streamingToken.length} sameBinding=${streamingContentBinding == playerContentBinding}"
         )
         return WebPoTokenSession(requestedVisitorData, playerToken, streamingToken)
     }
@@ -118,6 +121,7 @@ object WebPoTokenProvider {
         streamingContentBinding: String,
         origin: String = "https://www.youtube.com",
         userAgent: String = YouTubeRepository.WEB_PLAYER_UA,
+        playerContentBinding: String = videoId,
     ): WebPoTokenSession? {
         val cookies = YouTubeRepository.cookies(origin)
         val requestedSessionKey = sessionKey(origin, userAgent, requestedVisitorData, cookies)
@@ -131,6 +135,7 @@ object WebPoTokenProvider {
             streamingContentBinding,
             origin,
             userAgent,
+            playerContentBinding = playerContentBinding,
         ) else null
     }
 
@@ -165,6 +170,7 @@ object WebPoTokenProvider {
         origin: String = "https://www.youtube.com",
         userAgent: String = YouTubeRepository.WEB_PLAYER_UA,
         forceFreshChallenge: Boolean = false,
+        playerContentBinding: String = videoId,
     ): WebPoTokenSession = synchronized(lock) {
         require(requestedVisitorData.isNotBlank()) { "YouTube returned empty visitorData" }
         val cookies = YouTubeRepository.cookies(origin)
@@ -193,20 +199,21 @@ object WebPoTokenProvider {
                         userAgent,
                         requestedVisitorData,
                         cookies,
+                        preferCreateChallenge = forceFreshChallenge,
                     )
                     current.initialize()
                     runtime = current
                 }
-                // Player tokens are always content-bound to the video. GVS/SABR binding is selected from
-                // the current ytcfg experiment: video id when content tokens are enabled, otherwise the
-                // signed-in Data Sync ID (or visitorData for a guest session).
+                // Player tokens follow YouTube's session PoToken binding (datasyncId when signed in,
+                // visitorData when signed out), while GVS/SABR uses videoId when
+                // html5_generate_content_po_token=true or falls back to the session binding.
                 val active = current ?: error("WEB PoToken runtime was not created")
-                val playerToken = active.mint(videoId)
-                val streamingToken = if (streamingContentBinding == videoId) playerToken
+                val playerToken = active.mint(playerContentBinding)
+                val streamingToken = if (streamingContentBinding == playerContentBinding) playerToken
                     else active.mint(streamingContentBinding)
                 AppLog.event(
                     "WEB PoToken ready visitor=${requestedVisitorData.length} player=${playerToken.length} " +
-                        "streaming=${streamingToken.length} sameBinding=${streamingContentBinding == videoId}"
+                        "streaming=${streamingToken.length} sameBinding=${streamingContentBinding == playerContentBinding}"
                 )
                 return@synchronized WebPoTokenSession(requestedVisitorData, playerToken, streamingToken)
             } catch (error: Throwable) {
@@ -229,6 +236,7 @@ private class BotGuardRuntime(
     private val userAgent: String,
     private val visitorData: String,
     private val cookies: String,
+    private val preferCreateChallenge: Boolean = false,
 ) {
     private data class Challenge(val data: String, val ytcfg: String?)
 
@@ -237,14 +245,18 @@ private class BotGuardRuntime(
     private val mintResults = mutableMapOf<String, CompletableFuture<String>>()
     private var webView: WebView? = null
     private var expiresAt = Instant.EPOCH
+    private val effectiveUserAgent: String by lazy {
+        runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }
+            .getOrNull()?.takeIf(String::isNotBlank) ?: userAgent
+    }
 
     fun initialize() {
         main.post {
             val view = WebView(context)
             webView = view
             view.settings.javaScriptEnabled = true
-            view.settings.blockNetworkLoads = true
-            view.settings.userAgentString = userAgent
+            view.settings.domStorageEnabled = true
+            view.settings.userAgentString = effectiveUserAgent
             view.webChromeClient = WebChromeClient()
             view.addJavascriptInterface(Bridge(), "MaterialYtPoToken")
             val html = context.assets.open("po_token.html").bufferedReader().use { it.readText() }
@@ -282,7 +294,11 @@ private class BotGuardRuntime(
     private inner class Bridge {
         @JavascriptInterface fun pageReady() = Thread {
             runCatching {
-                val challenge = homepageChallenge() ?: legacyChallenge()
+                val challenge = if (preferCreateChallenge) {
+                    runCatching { legacyChallenge() }.getOrNull() ?: homepageChallenge() ?: legacyChallenge()
+                } else {
+                    homepageChallenge() ?: legacyChallenge()
+                }
                 val config = challenge.ytcfg?.let { "window.yt={config_:${it}};" }.orEmpty()
                 main.post { webView?.evaluateJavascript("""
                     try { $config data=${challenge.data}; runBotGuard(data).then(r=>{
@@ -340,7 +356,7 @@ private class BotGuardRuntime(
     }
 
     private fun homepageChallenge(): Challenge? = runCatching {
-        val html = request(origin, null)
+        val html = request("$origin/?app=desktop", null)
         val ytcfg = Regex("""ytcfg\.set\((\{.+?\})\);""", RegexOption.DOT_MATCHES_ALL)
             .find(html)?.groupValues?.get(1)
         val payload = Regex("""window\.ytAtN\(\s*(\{[\s\S]*?\})\s*\)""")
@@ -388,7 +404,7 @@ private class BotGuardRuntime(
 
     private fun request(url: String, body: String?): String {
         val builder = okhttp3.Request.Builder().url(url)
-            .header("User-Agent", userAgent)
+            .header("User-Agent", effectiveUserAgent)
             .header("Accept", if (body == null) "*/*" else "application/json")
             .header("Accept-Language", "en-US,en;q=0.7")
             .header("X-Goog-Visitor-Id", visitorData)

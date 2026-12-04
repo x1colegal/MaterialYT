@@ -2,6 +2,15 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.8] - 2026-12-04
+
+### Fixed
+- Bind WEB `serviceIntegrityDimensions.poToken` (`/youtubei/v1/player`) to the session identity (`dataSyncId` when signed in, `visitorData` when signed out) while keeping SABR `StreamerContext.poToken` bound to `videoId` when `html5_generate_content_po_token=true`, matching YouTube's live `base.js` (`yT` / `Io` / `vy`).
+- Enable DOM storage and remove `blockNetworkLoads = true` on the BotGuard WebView, use `/api/jnn/v1/Create` (`legacyChallenge`) on `forceFreshChallenge` protection rebuilds, and use the device's real `WebSettings.getDefaultUserAgent` in `BotGuardRuntime` so `User-Agent` matches `navigator.platform` / WebGL / `userAgentData`.
+
+### Removed
+- Removed the SABR-to-direct fallback in `VideoScreen` so SABR stays strictly on WEB.
+
 ## [8.7] - 2026-12-03
 
 ### Fixed

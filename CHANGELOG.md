@@ -2,6 +2,11 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.9] - 2026-12-05
+
+### Fixed
+- Pass `BouncyCastleProvider` directly to `BouncyCastleJsseProvider(bc)` in `HttpBackend` so `TlsAEADCipher` uses BouncyCastle's AES-GCM instead of Android 5.1's `AndroidOpenSSL` provider (which failed TLS 1.3 handshake decryption with `internal_error(80)`), while preserving `X25519MLKEM768`.
+
 ## [8.8] - 2026-12-04
 
 ### Fixed

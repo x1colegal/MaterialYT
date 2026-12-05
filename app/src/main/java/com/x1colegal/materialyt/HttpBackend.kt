@@ -78,8 +78,9 @@ object HttpBackend {
                 tmf.init(null as KeyStore?)
                 systemTrustManager = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
                 Security.removeProvider("BC")
-                Security.addProvider(BouncyCastleProvider())
-                val jsse = BouncyCastleJsseProvider()
+                val bc = BouncyCastleProvider()
+                Security.addProvider(bc)
+                val jsse = BouncyCastleJsseProvider(bc)
                 Security.removeProvider(jsse.name)
                 Security.addProvider(jsse)
                 bcJsseProvider = jsse

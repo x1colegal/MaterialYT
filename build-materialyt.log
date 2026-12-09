@@ -1,0 +1,232 @@
+openjdk version "17.0.20.1" 2026-08-18
+OpenJDK Runtime Environment (build 17.0.20.1+1-1-deb12u1-Debian)
+OpenJDK 64-Bit Server VM (build 17.0.20.1+1-1-deb12u1-Debian, mixed mode, sharing)
+Starting a Gradle Daemon (subsequent builds will be faster)
+> Task :newpipe-extractor:protobufDummy UP-TO-DATE
+> Task :newpipe-extractor:extractIncludeProto UP-TO-DATE
+> Task :newpipe-extractor:extractProto UP-TO-DATE
+> Task :newpipe-extractor:generateProto UP-TO-DATE
+> Task :newpipe-extractor:compileJava UP-TO-DATE
+> Task :newpipe-extractor:processResources UP-TO-DATE
+> Task :newpipe-extractor:classes UP-TO-DATE
+> Task :newpipe-extractor:jar UP-TO-DATE
+> Task :app:generateEjsAssets UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders UP-TO-DATE
+> Task :sabr:preBuild UP-TO-DATE
+> Task :sabr:preReleaseBuild UP-TO-DATE
+> Task :sabr:mergeReleaseJniLibFolders UP-TO-DATE
+> Task :sabr:mergeReleaseNativeLibs NO-SOURCE
+> Task :sabr:copyReleaseJniLibsProjectOnly UP-TO-DATE
+> Task :app:mergeReleaseNativeLibs UP-TO-DATE
+> Task :app:stripReleaseDebugSymbols UP-TO-DATE
+> Task :app:extractReleaseNativeSymbolTables UP-TO-DATE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :sabr:prepareReleaseArtProfile UP-TO-DATE
+> Task :app:mergeReleaseArtProfile UP-TO-DATE
+> Task :app:expandReleaseL8ArtProfileWildcards UP-TO-DATE
+> Task :sabr:protobufDummy UP-TO-DATE
+> Task :sabr:extractIncludeReleaseProto UP-TO-DATE
+> Task :sabr:extractProto UP-TO-DATE
+> Task :sabr:extractReleaseProto UP-TO-DATE
+> Task :sabr:generateReleaseProto UP-TO-DATE
+> Task :sabr:generateReleaseResValues UP-TO-DATE
+> Task :sabr:generateReleaseResources UP-TO-DATE
+> Task :sabr:packageReleaseResources UP-TO-DATE
+> Task :sabr:processReleaseNavigationResources UP-TO-DATE
+> Task :sabr:parseReleaseLocalResources UP-TO-DATE
+> Task :sabr:generateReleaseRFile UP-TO-DATE
+> Task :sabr:javaPreCompileRelease UP-TO-DATE
+> Task :sabr:compileReleaseJavaWithJavac UP-TO-DATE
+> Task :sabr:bundleLibRuntimeToJarRelease UP-TO-DATE
+> Task :app:checkReleaseDuplicateClasses UP-TO-DATE
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :sabr:writeReleaseAarMetadata UP-TO-DATE
+> Task :app:checkReleaseAarMetadata UP-TO-DATE
+> Task :app:processReleaseNavigationResources UP-TO-DATE
+> Task :app:compileReleaseNavigationResources UP-TO-DATE
+> Task :app:generateReleaseResValues UP-TO-DATE
+> Task :app:mapReleaseSourceSetPaths UP-TO-DATE
+> Task :app:generateReleaseResources UP-TO-DATE
+> Task :app:mergeReleaseResources UP-TO-DATE
+> Task :app:packageReleaseResources UP-TO-DATE
+> Task :app:parseReleaseLocalResources UP-TO-DATE
+> Task :app:createReleaseCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksRelease UP-TO-DATE
+> Task :sabr:extractDeepLinksRelease UP-TO-DATE
+> Task :sabr:processReleaseManifest UP-TO-DATE
+> Task :app:processReleaseMainManifest UP-TO-DATE
+> Task :app:processReleaseManifest UP-TO-DATE
+> Task :app:processReleaseManifestForPackage UP-TO-DATE
+> Task :sabr:compileReleaseLibraryResources UP-TO-DATE
+> Task :app:processReleaseResources UP-TO-DATE
+> Task :sabr:bundleLibCompileToJarRelease UP-TO-DATE
+> Task :app:javaPreCompileRelease UP-TO-DATE
+> Task :app:desugarReleaseFileDependencies UP-TO-DATE
+> Task :app:mergeReleaseStartupProfile UP-TO-DATE
+> Task :app:mergeExtDexRelease UP-TO-DATE
+> Task :app:mergeReleaseShaders UP-TO-DATE
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :sabr:mergeReleaseShaders UP-TO-DATE
+> Task :sabr:compileReleaseShaders NO-SOURCE
+> Task :sabr:generateReleaseAssets UP-TO-DATE
+> Task :sabr:mergeReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets UP-TO-DATE
+> Task :app:compressReleaseAssets UP-TO-DATE
+> Task :app:extractReleaseVersionControlInfo UP-TO-DATE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :sabr:processReleaseJavaRes UP-TO-DATE
+> Task :sabr:createFullJarRelease UP-TO-DATE
+> Task :sabr:extractProguardFiles UP-TO-DATE
+> Task :sabr:generateReleaseLintModel UP-TO-DATE
+> Task :sabr:prepareLintJarForPublish UP-TO-DATE
+> Task :sabr:checkReleaseAarMetadata UP-TO-DATE
+> Task :sabr:stripReleaseDebugSymbols NO-SOURCE
+> Task :sabr:copyReleaseJniLibsProjectAndLocalJars UP-TO-DATE
+> Task :sabr:extractDeepLinksForAarRelease UP-TO-DATE
+> Task :sabr:extractReleaseAnnotations UP-TO-DATE
+> Task :sabr:mergeReleaseGeneratedProguardFiles UP-TO-DATE
+> Task :sabr:mergeReleaseConsumerProguardFiles UP-TO-DATE
+> Task :sabr:mergeReleaseJavaResource UP-TO-DATE
+> Task :sabr:syncReleaseLibJars UP-TO-DATE
+> Task :sabr:bundleReleaseLocalLintAar UP-TO-DATE
+> Task :sabr:lintVitalAnalyzeRelease UP-TO-DATE
+> Task :sabr:writeReleaseLintModelMetadata UP-TO-DATE
+> Task :sabr:generateReleaseLintVitalModel UP-TO-DATE
+> Task :app:optimizeReleaseResources UP-TO-DATE
+> Task :app:collectReleaseDependencies UP-TO-DATE
+> Task :app:sdkReleaseDependencyData UP-TO-DATE
+> Task :app:validateSigningRelease UP-TO-DATE
+> Task :app:writeReleaseAppMetadata UP-TO-DATE
+> Task :app:writeReleaseSigningConfigVersions UP-TO-DATE
+> Task :sabr:bundleReleaseAar UP-TO-DATE
+> Task :sabr:mapReleaseSourceSetPaths UP-TO-DATE
+> Task :sabr:mergeReleaseResources UP-TO-DATE
+> Task :sabr:verifyReleaseResources UP-TO-DATE
+> Task :sabr:assembleRelease UP-TO-DATE
+> Task :app:compileReleaseKotlin
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:110:8 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:111:8 'class DefaultRenderersFactory : Any, RenderersFactory' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:112:8 'interface MediaCodecSelector : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:113:8 'class DefaultLoadControl : Any, LoadControl' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:114:8 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:115:8 'class PlaybackException : Exception, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:116:8 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:117:8 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:118:8 'class MergingMediaSource : CompositeMediaSource<Int>' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:119:8 'class DefaultHttpDataSource : BaseDataSource, HttpDataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:120:8 'interface HttpDataSource : Any, DataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:121:8 'interface DataSource : Any, DataReader' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:122:8 'class OkHttpDataSource : BaseDataSource, HttpDataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:123:8 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:124:8 'class PlayerControlView : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:125:8 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:165:5 'class OkHttpDataSource : BaseDataSource, HttpDataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:171:5 'class OkHttpDataSource : BaseDataSource, HttpDataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:234:25 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:235:34 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:236:36 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:397:33 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:483:63 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:484:26 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:504:25 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:505:25 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:522:16 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:737:157 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:874:233 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:886:158 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:903:90 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1199:119 'val Icons.Filled.Comment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Comment.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1264:83 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1297:47 'class PlaybackException : Exception, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1326:26 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1326:57 'class DefaultHttpDataSource : BaseDataSource, HttpDataSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1327:36 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1660:174 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1677:138 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1732:173 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1791:174 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1918:29 'val Icons.Filled.Comment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Comment.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1934:135 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1993:167 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:1996:97 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2056:25 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2056:110 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2057:52 'constructor(p0: Boolean, vararg p1: MediaSource): MergingMediaSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2058:17 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2058:103 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2081:102 'field isVideoOnly: Boolean' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2124:141 'field isVideoOnly: Boolean' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2182:30 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2186:58 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2189:30 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2210:37 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2211:75 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2212:34 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2283:45 'val Icons.Filled.Comment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Comment.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2356:171 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2380:55 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2399:56 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2401:36 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2418:31 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2418:116 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2420:31 'class ProgressiveMediaSource : BaseMediaSource, ProgressiveMediaPeriod.Listener' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2420:115 'class MediaItem : Any, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2423:13 'constructor(p0: Boolean, vararg p1: MediaSource): MergingMediaSource' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2456:31 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2464:30 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2465:58 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2468:30 'interface Player : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2497:47 'class PlaybackException : Exception, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2499:40 'class PlaybackException : Exception, Bundleable' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2594:103 'field isVideoOnly: Boolean' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2644:107 'field isVideoOnly: Boolean' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2761:73 'class C : Any' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2830:33 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2833:50 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2834:54 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2874:25 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2874:106 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2874:163 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2881:40 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2881:158 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2881:215 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2881:282 'class PlayerControlView : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2906:43 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2906:123 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2906:180 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2912:95 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2971:39 'constructor(p0: Context): PlayerView' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2971:119 'class AspectRatioFrameLayout : FrameLayout' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2971:176 'class PlayerView : FrameLayout, AdViewProvider' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:2975:170 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3191:163 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3201:138 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3207:488 'interface ExoPlayer : Any, Player' is deprecated. Deprecated in Java.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3213:93 'val Icons.Filled.PlaylistPlay: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.PlaylistPlay.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3219:122 'val Icons.Filled.PlaylistPlay: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.PlaylistPlay.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3225:141 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/MainActivity.kt:3451:116 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/x1colegal/MaterialYT/app/src/main/java/com/x1colegal/materialyt/YouTubeRepository.kt:1756:59 'field isVideoOnly: Boolean' is deprecated. Deprecated in Java.
+
+> Task :app:compileReleaseJavaWithJavac NO-SOURCE
+> Task :app:dexBuilderRelease
+> Task :app:mergeReleaseGlobalSynthetics UP-TO-DATE
+> Task :app:generateReleaseLintVitalReportModel
+> Task :app:processReleaseJavaRes UP-TO-DATE
+> Task :app:mergeReleaseJavaResource UP-TO-DATE
+> Task :app:mergeDexRelease
+> Task :app:lintVitalAnalyzeRelease
+> Task :app:l8DexDesugarLibRelease
+> Task :app:compileReleaseArtProfile
+> Task :app:lintVitalReportRelease UP-TO-DATE
+> Task :app:lintVitalRelease
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleRelease
+
+BUILD SUCCESSFUL in 3m 39s
+103 actionable tasks: 9 executed, 94 up-to-date

@@ -2,6 +2,15 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.10] - 2026-12-08
+
+### Added
+- Automatically download updated `yt-dlp/ejs` (`yt.solver.lib.min.js` & `yt.solver.core.min.js`) from GitHub releases every 2 days and on any EJS solve error (retrying immediately with the new solver).
+
+### Fixed
+- Update bundled `yt-dlp/ejs` solver from `0.8.0` to `0.9.0` to fix `EjsChallengeSolver: no solutions` on current YouTube player JS (`9gutCdncdrg`), adding dynamic `require` / `structuredClone` / `lib.lib` / `jsc.default` compatibility for V8, and re-download `ejsAssets` whenever the cached SHA-256 differs.
+- Expand `signatureTimestamp` extraction regex (`\d{4,6}` -> `\d{4,12}`) in `YouTubeRepository` so 8-digit player timestamps (e.g. `20793001`) are not truncated, fixing `HTTP 403` on SABR `videoplayback`.
+
 ## [8.9] - 2026-12-05
 
 ### Fixed

@@ -3016,6 +3016,7 @@ object YouTubeRepository {
         val js = playerJs ?: playerJavaScript(videoId)
         val solved = EjsChallengeSolver.solveN(js, challenge)
         check(solved.isNotBlank() && solved != challenge) { "EJS returned an unchanged n challenge" }
+        AppLog.event("EJS n solved video=$videoId in=$challenge out=$solved")
         synchronized(nChallengeCache) { nChallengeCache[cacheKey] = solved }
         return parsed.newBuilder().setQueryParameter("n", solved).build().toString()
     }
@@ -3187,7 +3188,7 @@ object YouTubeRepository {
             ?: UUID.randomUUID().toString().replace("-", "").take(16)
         val playerJs = playerJavaScript(videoId)
         if (showInitialProgress) PlaybackLoadStatus.show(videoId, "Reading player configuration…")
-        val signatureTimestamp = Regex("signatureTimestamp['\":\\s]+(\\d{4,6})")
+        val signatureTimestamp = Regex("signatureTimestamp['\":\\s]+(\\d{4,12})")
             .find(playerJs)?.groupValues?.get(1)?.toIntOrNull()
             ?: error("YouTube Music player did not expose signatureTimestamp")
         val body = JSONObject()

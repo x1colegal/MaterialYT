@@ -337,7 +337,8 @@ internal class SabrVideoSession(
                         val errBody = try { resp.body?.string() } catch (_: Exception) { null }
                         val respHdrs = resp.headers.joinToString("; ") { "${it.first}=${it.second}" }
                         val reqHdrs = req.headers.joinToString("; ") { "${it.first}=${it.second}" }
-                        AppLog.event("SABR video HTTP ${resp.code} msg=${resp.message} iter=$iter bodySize=${body.size} url=$requestUrl reqHdrs=[$reqHdrs] respHdrs=[$respHdrs] body=$errBody")
+                        AppLog.event("SABR video HTTP ${resp.code} msg=${resp.message} iter=$iter respHdrs=[$respHdrs] body=$errBody")
+                        AppLog.event("SABR video HTTP ${resp.code} req iter=$iter bodySize=${body.size} url=$requestUrl reqHdrs=[$reqHdrs]")
                         failStream("HTTP ${resp.code}", stall = false); return
                     }
                     if (isLive) readLiveSabrRound(resp.body) else resp.body?.bytes() ?: ByteArray(0)

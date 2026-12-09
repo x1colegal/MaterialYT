@@ -16,8 +16,8 @@ android {
         applicationId = "com.x1colegal.materialyt"
         minSdk = 21
         targetSdk = 36
-        versionCode = 224
-        versionName = "8.9"
+        versionCode = 225
+        versionName = "8.10"
     }
     signingConfigs {
         getByName("debug") {
@@ -52,12 +52,15 @@ val generateEjsAssets by tasks.registering {
     doLast {
         val target = outputDir.get().asFile.apply { mkdirs() }
         val files = mapOf(
-            "yt.solver.lib.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.8.0/yt.solver.lib.min.js", "c55987fe697e5b9ee18830163f7af85327e9bb5c3e674b969d38c8d205eaa577"),
-            "yt.solver.core.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.8.0/yt.solver.core.min.js", "18da6ce0758b416e7ae645084f4f8801f9f9d59d6c477c05eaa0ff94ebd8cc00")
+            "yt.solver.lib.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.lib.min.js", "e6fe4b2737342acc9d89fa5f92d396327f70e4eb440502559dd10698db4eeb92"),
+            "yt.solver.core.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.core.min.js", "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd91d86b4d304")
         )
         files.forEach { (name, source) ->
             val destination = target.resolve(name)
-            if (!destination.exists()) URI(source.first).toURL().openStream().use { input -> destination.outputStream().use(input::copyTo) }
+            val existingDigest = if (destination.exists()) {
+                MessageDigest.getInstance("SHA-256").digest(destination.readBytes()).joinToString("") { "%02x".format(it) }
+            } else ""
+            if (existingDigest != source.second) URI(source.first).toURL().openStream().use { input -> destination.outputStream().use(input::copyTo) }
             val digest = MessageDigest.getInstance("SHA-256").digest(destination.readBytes()).joinToString("") { "%02x".format(it) }
             check(digest == source.second) { "Unexpected SHA-256 for $name: $digest" }
         }

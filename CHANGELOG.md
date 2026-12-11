@@ -2,6 +2,12 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.11] - 2026-12-11
+
+### Fixed
+- Use ExoPlayer's native `HlsMediaSource` (backed by `ClassicDashMediaFactory.mediaHttpClient` with `X25519MLKEM768`) for VOD HLS playback in `HlsHeroMediaFactory` so History resume positions and user seeks display and jump to the real timeline timestamp instead of resetting to `00:00`.
+- Fix `ClassicDashVodSession` aborting the initial `0..256KB` `moov`/`sidx` fetch when `initialStartMs > 0` (History resume), and add `?range=start-end` fallback on `HTTP 403` responses in `streamRange`.
+
 ## [8.10] - 2026-12-08
 
 ### Added

@@ -116,9 +116,7 @@ internal class ClassicDashVodSession(
             if (!track.initDone && !cancelled.get()) {
                 val initEnd = if (growable) CHUNK_BYTES - 1 else minOf(256L * 1024L, buffer.expectedLength) - 1L
                 if (initEnd >= 0L) {
-                    val streamed = streamRange(track.url, 0L, initEnd, buffer) {
-                        cancelled.get() || synchronized(track.lock) { track.pendingSeek != null }
-                    }
+                    val streamed = streamRange(track.url, 0L, initEnd, buffer) { cancelled.get() }
                     track.cursor = streamed
                 }
                 track.initDone = true
@@ -228,29 +226,42 @@ internal class ClassicDashVodSession(
         buffer: SabrBuffer,
         shouldAbort: () -> Boolean,
     ): Long {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", YouTubeRepository.VISIONOS_UA)
-            .header("Range", "bytes=$start-$end")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful && resp.code != 206) {
-                throw IOException("HTTP ${resp.code}")
+        fun executeRange(useQueryRange: Boolean): Long {
+            val targetUrl = if (useQueryRange) {
+                val sep = if ('?' in url) '&' else '?'
+                "${url}${sep}range=$start-$end"
+            } else url
+            val req = Request.Builder()
+                .url(targetUrl)
+                .header("User-Agent", YouTubeRepository.VISIONOS_UA)
+                .apply { if (!useQueryRange) header("Range", "bytes=$start-$end") }
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) {
+                    throw HttpStatusException(resp.code)
+                }
+                val stream = resp.body?.byteStream() ?: return 0L
+                val chunk = ByteArray(32 * 1024)
+                var offset = start
+                var total = 0L
+                while (!shouldAbort()) {
+                    val n = stream.read(chunk)
+                    if (n <= 0) break
+                    buffer.writeAt(offset, chunk, 0, n)
+                    offset += n
+                    total += n
+                }
+                return total
             }
-            val stream = resp.body?.byteStream() ?: return 0L
-            val chunk = ByteArray(32 * 1024)
-            var offset = start
-            var total = 0L
-            while (!shouldAbort()) {
-                val n = stream.read(chunk)
-                if (n <= 0) break
-                buffer.writeAt(offset, chunk, 0, n)
-                offset += n
-                total += n
-            }
-            return total
+        }
+        return try {
+            executeRange(useQueryRange = false)
+        } catch (e: HttpStatusException) {
+            if (e.code == 403) executeRange(useQueryRange = true) else throw e
         }
     }
+
+    private class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
     companion object {
         private const val CHUNK_BYTES = 2L * 1024L * 1024L

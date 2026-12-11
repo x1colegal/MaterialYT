@@ -6,6 +6,7 @@ import android.os.Looper
 import com.google.android.exoplayer2.C
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.Timeline
+import com.google.android.exoplayer2.ext.okhttp.OkHttpDataSource
 import com.google.android.exoplayer2.extractor.DefaultExtractorsFactory
 import com.google.android.exoplayer2.source.CompositeMediaSource
 import com.google.android.exoplayer2.source.CompositeSequenceableLoaderFactory
@@ -15,9 +16,11 @@ import com.google.android.exoplayer2.source.MediaSource
 import com.google.android.exoplayer2.source.MergingMediaSource
 import com.google.android.exoplayer2.source.ProgressiveMediaSource
 import com.google.android.exoplayer2.source.SequenceableLoader
+import com.google.android.exoplayer2.source.hls.HlsMediaSource
 import com.google.android.exoplayer2.upstream.Allocator
 import com.google.android.exoplayer2.upstream.TransferListener
 import com.google.android.exoplayer2.util.Util
+import com.x1colegal.materialyt.YouTubeRepository
 import com.x1colegal.materialyt.classicdash.ClassicDashMediaFactory
 import com.x1colegal.materialyt.sabrmodern.SabrBuffer
 import java.io.File
@@ -58,6 +61,14 @@ internal object HlsHeroMediaFactory {
         durationMs: Long = 0L,
         initialStartMs: Long = 0L,
     ): MediaSource {
+        if (!isLive) {
+            return HlsMediaSource.Factory(
+                OkHttpDataSource.Factory(ClassicDashMediaFactory.mediaHttpClient)
+                    .setUserAgent(YouTubeRepository.VISIONOS_UA),
+            )
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(MediaItem.fromUri(hlsManifestUrl))
+        }
         val dir = File(context.cacheDir, "hlshero").apply { mkdirs() }
         val id = "$videoId-hls-$preferredHeight-${preferredAudioLang.orEmpty()}"
         val videoBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-video.part"), growable = true)
@@ -84,6 +95,14 @@ internal object HlsHeroMediaFactory {
         preferredAudioLang: String? = null,
         durationMs: Long = 0L,
     ): MediaSource {
+        if (!isLive) {
+            return HlsMediaSource.Factory(
+                OkHttpDataSource.Factory(ClassicDashMediaFactory.mediaHttpClient)
+                    .setUserAgent(YouTubeRepository.VISIONOS_UA),
+            )
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(MediaItem.fromUri(hlsManifestUrl))
+        }
         val dir = File(context.cacheDir, "hlshero").apply { mkdirs() }
         val id = "$trackId-audio-hls-${preferredAudioLang.orEmpty()}"
         val audioBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-audio.part"), growable = true)

@@ -2,6 +2,12 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [8.12] - 2026-12-13
+
+### Fixed
+- Remove ExoPlayer `HlsMediaSource` for VOD HLS and restore `HlsHeroCompositeMediaSource` (`HlsHeroSession` + `SabrBuffer`) with segment-aligned `baseTimeUs` sample timestamp offsetting and session-restart seeking in `HlsHeroTimelineMediaPeriod`, fixing History resume `00:00` and seekbar jumps while preserving selected quality/codec/audio.
+- Make `ClassicDashMediaFactory.mediaHttpClient` respect `HttpBackend.mode` (`HTTP/1.1` vs `HTTP/2`) dynamically for both DASH and HLS.
+
 ## [8.11] - 2026-12-11
 
 ### Fixed

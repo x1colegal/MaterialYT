@@ -21,21 +21,39 @@ import java.util.concurrent.TimeUnit
 internal object ClassicDashMediaFactory {
     private val clenRegex = Regex("""[?&]clen=(\d+)""")
 
-    internal val mediaHttpClient: OkHttpClient by lazy {
+    private fun buildMediaHttpClient(mode: com.x1colegal.materialyt.HttpBackend.Mode): OkHttpClient =
         with(com.x1colegal.materialyt.HttpBackend) {
+            val protocols = if (mode == com.x1colegal.materialyt.HttpBackend.Mode.HTTP_2) {
+                listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
+            } else {
+                listOf(Protocol.HTTP_1_1)
+            }
             OkHttpClient.Builder()
                 .configurePostQuantumTls()
                 .dispatcher(Dispatcher().apply {
                     maxRequests = 64
                     maxRequestsPerHost = 16
                 })
-                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .protocols(protocols)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
         }
+
+    private val http2Client: OkHttpClient by lazy {
+        buildMediaHttpClient(com.x1colegal.materialyt.HttpBackend.Mode.HTTP_2)
     }
+    private val http11Client: OkHttpClient by lazy {
+        buildMediaHttpClient(com.x1colegal.materialyt.HttpBackend.Mode.HTTP_1_1)
+    }
+
+    internal val mediaHttpClient: OkHttpClient
+        get() = if (com.x1colegal.materialyt.HttpBackend.mode == com.x1colegal.materialyt.HttpBackend.Mode.HTTP_2) {
+            http2Client
+        } else {
+            http11Client
+        }
 
     private val liveLoaderFactory = CompositeSequenceableLoaderFactory { loaders ->
         object : SequenceableLoader {

@@ -23,7 +23,7 @@ internal class HlsHeroSession(
     private val audioBuffer: SabrBuffer,
     private val preferredHeight: Int,
     private val preferredAudioLang: String?,
-    private val onLayoutReady: (hasSeparateAudio: Boolean) -> Unit,
+    private val onLayoutReady: (hasSeparateAudio: Boolean, baseTimeUs: Long) -> Unit,
 ) : HlsHeroSessionHandle {
     private val cancelled = AtomicBoolean(false)
     private val threads = mutableListOf<Thread>()
@@ -72,14 +72,21 @@ internal class HlsHeroSession(
 
             if (!masterText.contains("#EXT-X-STREAM-INF")) {
                 // Already a media playlist (muxed or audio-only).
+                val parsed = parseMediaPlaylist(masterUrl, masterText)
+                val (startSeq, accMs) = if (!isLive && initialStartMs > 0L) {
+                    findStartSegment(parsed, initialStartMs)
+                } else {
+                    -1L to 0L
+                }
                 layoutDispatched = true
-                onLayoutReady(false)
+                onLayoutReady(false, accMs * 1000L)
                 pumpPlaylist(
                     label = if (audioOnly) "audio" else "muxed",
                     playlistUrl = masterUrl,
                     buffer = if (audioOnly) audioBuffer else requireNotNull(videoBuffer),
                     paceAheadBytes = if (audioOnly) 8L * 1024 * 1024 else 32L * 1024 * 1024,
-                    initialPlaylist = parseMediaPlaylist(masterUrl, masterText),
+                    initialPlaylist = parsed,
+                    startSeqOverride = startSeq,
                 )
                 return
             }
@@ -89,9 +96,15 @@ internal class HlsHeroSession(
                 val audioUri = pickAudioRendition(audios, null)?.uri
                     ?: variants.minByOrNull { it.bandwidth }?.uri
                     ?: throw IOException("No audio stream in HLS master playlist")
+                val audioPl = parseMediaPlaylist(audioUri, fetchText(audioUri))
+                val (startSeq, accMs) = if (!isLive && initialStartMs > 0L) {
+                    findStartSegment(audioPl, initialStartMs)
+                } else {
+                    -1L to 0L
+                }
                 layoutDispatched = true
-                onLayoutReady(false)
-                pumpPlaylist("audio", audioUri, audioBuffer, 8L * 1024 * 1024, null)
+                onLayoutReady(false, accMs * 1000L)
+                pumpPlaylist("audio", audioUri, audioBuffer, 8L * 1024 * 1024, audioPl, startSeq)
                 return
             }
 
@@ -100,15 +113,22 @@ internal class HlsHeroSession(
             val audioRendition = pickAudioRendition(audios, videoVariant.audioGroupId)
             val hasSeparateAudio = audioRendition != null && videoBuffer != null
 
+            val videoPl = parseMediaPlaylist(videoVariant.uri, fetchText(videoVariant.uri))
+            val (vStartSeq, accMs) = if (!isLive && initialStartMs > 0L) {
+                findStartSegment(videoPl, initialStartMs)
+            } else {
+                -1L to 0L
+            }
+
             layoutDispatched = true
-            onLayoutReady(hasSeparateAudio)
+            onLayoutReady(hasSeparateAudio, accMs * 1000L)
 
             if (hasSeparateAudio) {
                 val vThread = Thread({
-                    pumpPlaylist("video", videoVariant.uri, requireNotNull(videoBuffer), 32L * 1024 * 1024, null)
+                    pumpPlaylist("video", videoVariant.uri, requireNotNull(videoBuffer), 32L * 1024 * 1024, videoPl, vStartSeq)
                 }, "hlshero-v-$id").apply { isDaemon = true; start() }
                 val aThread = Thread({
-                    pumpPlaylist("audio", audioRendition!!.uri, audioBuffer, 8L * 1024 * 1024, null)
+                    pumpPlaylist("audio", audioRendition!!.uri, audioBuffer, 8L * 1024 * 1024, null, targetStartMsOverride = accMs)
                 }, "hlshero-a-$id").apply { isDaemon = true; start() }
                 synchronized(threads) {
                     threads += vThread
@@ -118,7 +138,7 @@ internal class HlsHeroSession(
                 aThread.join()
             } else {
                 val targetBuf = videoBuffer ?: audioBuffer
-                pumpPlaylist("muxed", videoVariant.uri, targetBuf, 32L * 1024 * 1024, null)
+                pumpPlaylist("muxed", videoVariant.uri, targetBuf, 32L * 1024 * 1024, videoPl, vStartSeq)
             }
         } catch (_: InterruptedException) {
             // Cancelled
@@ -127,9 +147,26 @@ internal class HlsHeroSession(
                 AppLog.event("HlsHero session crash id=$id: ${t.message}")
                 videoBuffer?.markError(t.message ?: "HlsHero error")
                 audioBuffer.markError(t.message ?: "HlsHero error")
-                if (!layoutDispatched) onLayoutReady(false)
+                if (!layoutDispatched) onLayoutReady(false, 0L)
             }
         }
+    }
+
+    private fun findStartSegment(playlist: MediaPlaylist, targetMs: Long): Pair<Long, Long> {
+        if (targetMs <= 0L || playlist.segmentDurationsMs.size != playlist.segmentUris.size) {
+            return playlist.mediaSequence to 0L
+        }
+        var accMs = 0L
+        var startIdx = 0
+        for (i in playlist.segmentDurationsMs.indices) {
+            if (accMs + playlist.segmentDurationsMs[i] > targetMs) {
+                startIdx = i
+                break
+            }
+            accMs += playlist.segmentDurationsMs[i]
+            startIdx = i
+        }
+        return (playlist.mediaSequence + startIdx) to accMs
     }
 
     private fun pumpPlaylist(
@@ -138,6 +175,8 @@ internal class HlsHeroSession(
         buffer: SabrBuffer,
         paceAheadBytes: Long,
         initialPlaylist: MediaPlaylist?,
+        startSeqOverride: Long = -1L,
+        targetStartMsOverride: Long = initialStartMs,
     ) {
         val normalizer = LiveMp4TimelineNormalizer()
         var offset = 0L
@@ -180,20 +219,12 @@ internal class HlsHeroSession(
                 }
 
                 if (nextSeq < 0L) {
-                    nextSeq = if (isLive && !playlist.hasEndList && playlist.segmentUris.size > LIVE_EDGE_SEGMENTS) {
+                    nextSeq = if (startSeqOverride >= 0L) {
+                        startSeqOverride
+                    } else if (isLive && !playlist.hasEndList && playlist.segmentUris.size > LIVE_EDGE_SEGMENTS) {
                         playlist.mediaSequence + playlist.segmentUris.size - LIVE_EDGE_SEGMENTS
-                    } else if (!isLive && initialStartMs > 0L && playlist.segmentDurationsMs.size == playlist.segmentUris.size) {
-                        var accMs = 0L
-                        var startIdx = 0
-                        for (i in playlist.segmentDurationsMs.indices) {
-                            if (accMs + playlist.segmentDurationsMs[i] > initialStartMs) {
-                                startIdx = i
-                                break
-                            }
-                            accMs += playlist.segmentDurationsMs[i]
-                            startIdx = i
-                        }
-                        playlist.mediaSequence + startIdx
+                    } else if (!isLive && targetStartMsOverride > 0L && playlist.segmentDurationsMs.size == playlist.segmentUris.size) {
+                        findStartSegment(playlist, targetStartMsOverride).first
                     } else {
                         playlist.mediaSequence
                     }

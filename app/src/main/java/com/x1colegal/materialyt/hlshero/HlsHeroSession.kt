@@ -43,7 +43,7 @@ internal class HlsHeroSession(
         val uri: String,
     )
 
-    private data class MediaPlaylist(
+    internal data class MediaPlaylist(
         val mediaSequence: Long,
         val targetDurationMs: Long,
         val hasEndList: Boolean,
@@ -150,23 +150,6 @@ internal class HlsHeroSession(
                 if (!layoutDispatched) onLayoutReady(false, 0L)
             }
         }
-    }
-
-    private fun findStartSegment(playlist: MediaPlaylist, targetMs: Long): Pair<Long, Long> {
-        if (targetMs <= 0L || playlist.segmentDurationsMs.size != playlist.segmentUris.size) {
-            return playlist.mediaSequence to 0L
-        }
-        var accMs = 0L
-        var startIdx = 0
-        for (i in playlist.segmentDurationsMs.indices) {
-            if (accMs + playlist.segmentDurationsMs[i] > targetMs) {
-                startIdx = i
-                break
-            }
-            accMs += playlist.segmentDurationsMs[i]
-            startIdx = i
-        }
-        return (playlist.mediaSequence + startIdx) to accMs
     }
 
     private fun pumpPlaylist(
@@ -409,5 +392,24 @@ internal class HlsHeroSession(
 
     companion object {
         private const val LIVE_EDGE_SEGMENTS = 3
+
+        /**
+         * Resolves the starting media sequence and its accumulated playlist offset (in ms)
+         * for [targetMs], clamping to the last segment's start offset at playlist boundaries.
+         */
+        internal fun findStartSegment(playlist: MediaPlaylist, targetMs: Long): Pair<Long, Long> {
+            if (targetMs <= 0L || playlist.segmentUris.isEmpty() || playlist.segmentDurationsMs.size != playlist.segmentUris.size) {
+                return playlist.mediaSequence to 0L
+            }
+            var accMs = 0L
+            for (i in playlist.segmentDurationsMs.indices) {
+                val durationMs = playlist.segmentDurationsMs[i].coerceAtLeast(0L)
+                if (i == playlist.segmentDurationsMs.lastIndex || accMs + durationMs > targetMs) {
+                    return (playlist.mediaSequence + i) to accMs
+                }
+                accMs += durationMs
+            }
+            return playlist.mediaSequence to 0L
+        }
     }
 }

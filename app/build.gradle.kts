@@ -16,8 +16,8 @@ android {
         applicationId = "com.x1colegal.materialyt"
         minSdk = 21
         targetSdk = 36
-        versionCode = 227
-        versionName = "8.12"
+        versionCode = 228
+        versionName = "9.0"
     }
     signingConfigs {
         getByName("debug") {
@@ -99,4 +99,5 @@ dependencies {
     implementation("com.jakewharton.timber:timber:5.0.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

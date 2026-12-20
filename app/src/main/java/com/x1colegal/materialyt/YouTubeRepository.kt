@@ -27,7 +27,7 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.math.roundToInt
 
-data class FeedItem(val id: String, val title: String, val subtitle: String, val thumbnail: String, val thumbnailWidth: Int, val thumbnailHeight: Int, val channelThumbnail: String, val url: String, val playlist: Boolean = false, val channel: Boolean = false, val channelUrl: String = "", val resumePositionMs: Long = 0L, val short: Boolean = false, val setVideoId: String = "", val musicVideo: Boolean = false, val upcoming: Boolean = false, val upcomingText: String = "", val channelVerified: Boolean = false, val shelfKey: String = "")
+data class FeedItem(val id: String, val title: String, val subtitle: String, val thumbnail: String, val thumbnailWidth: Int, val thumbnailHeight: Int, val channelThumbnail: String, val url: String, val playlist: Boolean = false, val channel: Boolean = false, val channelUrl: String = "", val resumePositionMs: Long = 0L, val short: Boolean = false, val setVideoId: String = "", val musicVideo: Boolean = false, val upcoming: Boolean = false, val upcomingText: String = "", val channelVerified: Boolean = false, val shelfKey: String = "", val feedbackToken: String = "", val published: String = "")
 data class MusicCategory(val title: String, val browseId: String, val params: String = "")
 data class MusicHomeSection(
     val title: String,
@@ -158,6 +158,8 @@ data class NativeChannelPage(
     val description: String,
     val subscribers: String,
     val items: List<FeedItem>,
+    val continuation: String? = null,
+    val verified: Boolean = false,
 )
 data class AccountSearchEntry(val text: String, val feedbackToken: String? = null)
 data class DescriptionLinkTarget(val start: Int, val end: Int, val target: String)
@@ -192,7 +194,56 @@ private fun isOriginalAudioTrack(audioTrack: JSONObject?, trackName: String, xta
 }
 data class RelatedVideoPage(val items: List<FeedItem>, val continuation: String? = null)
 data class LyricLine(val text: String, val startMs: Long, val endMs: Long)
-data class CommunityPost(val id: String, val text: String, val published: String, val likes: String, val comments: String, val image: String = "", val avatar: String = "")
+data class CommunityPollOption(
+    val text: String,
+    val selected: Boolean = false,
+    val votePercentage: String = "",
+    val voteRatio: Float = 0f,
+    val numVotes: String = "",
+    val image: String = "",
+    val isCorrect: Boolean? = null,
+    val explanation: String = "",
+    val voteAction: String? = null,
+    val unvoteAction: String? = null,
+)
+data class CommunityPoll(
+    val options: List<CommunityPollOption>,
+    val totalVotes: String = "",
+    val isQuiz: Boolean = false,
+    val isImagePoll: Boolean = false,
+)
+data class CreatePollOptionInput(
+    val text: String,
+    val isCorrect: Boolean = false,
+    val explanation: String = "",
+    val imageBytes: ByteArray? = null,
+    val imageMimeType: String = "image/jpeg",
+    val imageWidth: Int = 100,
+    val imageHeight: Int = 100,
+)
+data class CommunityPost(
+    val id: String,
+    val text: String,
+    val published: String,
+    val likes: String,
+    val comments: String,
+    val image: String = "",
+    val avatar: String = "",
+    val images: List<String> = if (image.isNotBlank()) listOf(image) else emptyList(),
+    val attachedVideo: FeedItem? = null,
+    val poll: CommunityPoll? = null,
+    val editParams: String? = null,
+    val editApiUrl: String? = null,
+    val deleteAction: String? = null,
+    val deleteApiUrl: String? = null,
+    val isOwn: Boolean = false,
+    val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
+    val likeAction: String? = null,
+    val unlikeAction: String? = null,
+    val dislikeAction: String? = null,
+    val undislikeAction: String? = null,
+)
 data class CommunityComment(
     val id: String,
     val author: String,
@@ -252,6 +303,8 @@ object YouTubeRepository {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val clientVersions = mutableMapOf<String, String>()
     private val visitorData = mutableMapOf<String, String>()
+    private val delegatedSessionIds = mutableMapOf<String, String>()
+    private val sessionIndices = mutableMapOf<String, String>()
     private val standaloneWebVisitors = mutableMapOf<String, Pair<Long, String>>()
     private val bootstrapCache = mutableMapOf<String, Pair<Long, Bootstrap>>()
     private val feedGeneration = AtomicLong(0L)
@@ -310,21 +363,23 @@ object YouTubeRepository {
         AppLog.event("player live state video=$videoId live=$isLiveNow upcoming=$isUpcoming startMs=$scheduledStartTimeMs")
     }
 
-    fun canonicalVideoMetadata(videoId: String, forceRefresh: Boolean = false): CanonicalVideoMetadata? {
+    fun canonicalVideoMetadata(videoId: String, forceRefresh: Boolean = false, music: Boolean = false): CanonicalVideoMetadata? {
         if (videoId.length != 11) return null
+        val cacheKey = if (music) "music:$videoId" else videoId
         if (!forceRefresh) {
-            synchronized(canonicalMetadataCache) { canonicalMetadataCache[videoId]?.let { return it } }
+            synchronized(canonicalMetadataCache) { canonicalMetadataCache[cacheKey]?.let { return it } }
         }
         return runCatching {
-            val origin = "https://www.youtube.com"
-            val bootstrap = bootstrap(origin, "WEB")
+            val origin = if (music) "https://music.youtube.com" else "https://www.youtube.com"
+            val clientName = if (music) "WEB_REMIX" else "WEB"
+            val bootstrap = bootstrap(origin, clientName)
             val response = post(
                 "$origin/youtubei/v1/player?key=${bootstrap.key}&prettyPrint=false",
-                JSONObject().put("context", context("WEB", bootstrap.version))
+                JSONObject().put("context", context(clientName, bootstrap.version))
                     .put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true),
                 origin,
             )
-            cachePlayerLiveDetails(videoId, response)
+            if (!music) cachePlayerLiveDetails(videoId, response)
             val details = response.optJSONObject("videoDetails")
             val microformat = response.optJSONObject("microformat")
                 ?.optJSONObject("playerMicroformatRenderer")
@@ -336,17 +391,19 @@ object YouTubeRepository {
                         .ifBlank { microformat?.optString("uploadDate").orEmpty() },
                 ).takeIf { metadata -> metadata.title.isNotBlank() || metadata.author.isNotBlank() }
             }?.also { metadata ->
-                synchronized(canonicalMetadataCache) { canonicalMetadataCache[videoId] = metadata }
-                synchronized(videoDetailsCache) {
-                    val current = videoDetailsCache[videoId] ?: VideoDetails("", "")
-                    videoDetailsCache[videoId] = current.copy(
-                        title = metadata.title.ifBlank { current.title },
-                        author = metadata.author.ifBlank { current.author },
-                        publishedDate = metadata.publishedDate.ifBlank { current.publishedDate },
-                    )
+                synchronized(canonicalMetadataCache) { canonicalMetadataCache[cacheKey] = metadata }
+                if (!music) {
+                    synchronized(videoDetailsCache) {
+                        val current = videoDetailsCache[videoId] ?: VideoDetails("", "")
+                        videoDetailsCache[videoId] = current.copy(
+                            title = metadata.title.ifBlank { current.title },
+                            author = metadata.author.ifBlank { current.author },
+                            publishedDate = metadata.publishedDate.ifBlank { current.publishedDate },
+                        )
+                    }
                 }
             }
-        }.onFailure { AppLog.failure("canonical WEB Innertube metadata video=$videoId", it) }.getOrNull()
+        }.onFailure { AppLog.failure("canonical ${if (music) "WEB_REMIX" else "WEB"} Innertube metadata video=$videoId", it) }.getOrNull()
     }
 
     fun refreshLiveStatus(videoId: String): VideoDetails? {
@@ -563,7 +620,8 @@ object YouTubeRepository {
     }
 
     private fun isRendererActionLabel(value: String): Boolean = value.trim().lowercase() in setOf(
-        "add to queue", "save to playlist", "watch later", "share", "more actions", "play next"
+        "add to queue", "save to playlist", "watch later", "share", "more actions", "play next",
+        "promote", "promover"
     )
 
     private fun reelFeedItem(response: JSONObject, fallbackWatch: JSONObject? = null): FeedItem? {
@@ -593,6 +651,20 @@ object YouTubeRepository {
         val thumbnail = findThumbnail(watch.opt("thumbnail")) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         return FeedItem(videoId, title, channel, thumbnail, 9, 16, channelThumbnail, "https://www.youtube.com/shorts/$videoId", channelUrl = channelUrl, short = true, channelVerified = meta?.verified == true || hasVerifiedBadge(header))
     }
+    fun removeWatchHistoryItem(item: FeedItem): Boolean {
+        val token = item.feedbackToken.takeIf(String::isNotBlank) ?: return false
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val response = post(
+            "$origin/youtubei/v1/feedback?key=${bootstrap.key}",
+            JSONObject()
+                .put("context", context("WEB", bootstrap.version))
+                .put("feedbackTokens", JSONArray().put(token)),
+            origin,
+        )
+        return response.optJSONArray("feedbackResponses")?.optJSONObject(0)?.optBoolean("isProcessed", true) != false
+    }
+
     fun history(): List<FeedItem> = feed("history", "https://www.youtube.com/feed/history")
 
     /** Looks up YouTube's saved watch position even when the video was opened outside History. */
@@ -602,6 +674,7 @@ object YouTubeRepository {
         ?.coerceAtLeast(0L)
         ?: 0L
     fun ownChannelUrl(): String {
+        require(signedIn()) { "Sign in with Google to view your account" }
         val origin = "https://www.youtube.com"
         val youHtml = get("$origin/feed/you")
         listOf(Regex("\\\"CHANNEL_ID\\\"\\s*:\\s*\\\"(UC[^\\\"]+)\\\""), Regex("/channel/(UC[A-Za-z0-9_-]+)"))
@@ -1036,9 +1109,105 @@ object YouTubeRepository {
         }
     }
 
-    fun channelPosts(channelUrl: String): List<CommunityPost> {
-        val pageUrl = channelUrl.trimEnd('/') + "/posts?hl=en"
-        val data = initialData(get(pageUrl))
+    fun channelPosts(channelUrl: String): List<CommunityPost> = channelPostsPage(channelUrl).first
+
+    fun channelPostsPage(channelUrl: String, continuation: String? = null): Pair<List<CommunityPost>, String?> {
+        val base = channelUrl.substringBefore('?').trimEnd('/')
+            .replace("https://music.youtube.com/", "https://www.youtube.com/")
+        if (!continuation.isNullOrBlank()) {
+            val origin = "https://www.youtube.com"
+            val bootstrap = bootstrap(origin, "WEB")
+            val response = post(
+                "$origin/youtubei/v1/browse?key=${bootstrap.key}",
+                JSONObject()
+                    .put("context", context("WEB", bootstrap.version))
+                    .put("continuation", continuation),
+                origin,
+            )
+            val posts = parseCommunityPosts(response)
+            val next = findChannelTabContinuation(response)?.takeIf { it != continuation }
+            AppLog.event("channelPostsPage cont=true items=${posts.size} next=${next != null}")
+            return posts to next
+        }
+        val pageUrl = "$base/posts?hl=en"
+        var data = initialData(get(pageUrl))
+        val hasPostsInHtml = findObject(data, "backstagePostRenderer") != null || findObject(data, "postRenderer") != null
+        val htmlPosts = if (hasPostsInHtml) parseCommunityPosts(data, logSample = false) else emptyList()
+        if ((!hasPostsInHtml || (signedIn() && htmlPosts.none { it.isOwn })) && signedIn()) {
+            val channelId = Regex("/channel/(UC[A-Za-z0-9_-]+)").find(base)?.groupValues?.getOrNull(1)
+                ?: findString(data, "externalId")?.takeIf { it.startsWith("UC") }
+                ?: findString(data, "channelId")?.takeIf { it.startsWith("UC") }
+            if (!channelId.isNullOrBlank()) {
+                val origin = "https://www.youtube.com"
+                val bootstrap = bootstrap(origin, "WEB")
+                val browseTabParams = findPostsTabParams(data) ?: "EgVwb3N0c_IGBAoCEgA%3D"
+                runCatching {
+                    post(
+                        "$origin/youtubei/v1/browse?key=${bootstrap.key}",
+                        JSONObject()
+                            .put("context", context("WEB", bootstrap.version))
+                            .put("browseId", channelId)
+                            .put("params", browseTabParams),
+                        origin,
+                    )
+                }.getOrNull()?.let { browseData ->
+                    if (findObject(browseData, "backstagePostRenderer") != null ||
+                        findObject(browseData, "postRenderer") != null ||
+                        findString(browseData, "createBackstagePostParams") != null
+                    ) {
+                        data = browseData
+                    }
+                }
+            }
+        }
+        val posts = parseCommunityPosts(data, logSample = true)
+        val next = findChannelTabContinuation(data)
+        AppLog.event("channelPostsPage cont=false items=${posts.size} next=${next != null}")
+        return posts to next
+    }
+
+    private fun findChannelTabContinuation(root: JSONObject?): String? {
+        if (root == null) return null
+        fun extractFromContinuationItem(node: Any?): String? = when (node) {
+            is JSONObject -> {
+                node.optJSONObject("continuationItemRenderer")?.let { cir ->
+                    cir.optJSONObject("continuationEndpoint")?.optJSONObject("continuationCommand")
+                        ?.optString("token")?.takeIf { it.isNotBlank() }
+                        ?: findContinuationToken(cir)
+                } ?: node.keys().asSequence().mapNotNull { extractFromContinuationItem(node.opt(it)) }.firstOrNull()
+            }
+            is JSONArray -> (node.length() - 1 downTo 0).asSequence()
+                .mapNotNull { extractFromContinuationItem(node.opt(it)) }
+                .firstOrNull()
+            else -> null
+        }
+        fun findSelectedTab(node: Any?): JSONObject? = when (node) {
+            is JSONObject -> {
+                val tab = node.optJSONObject("tabRenderer")
+                if (tab != null && tab.optBoolean("selected", false)) tab
+                else node.keys().asSequence().mapNotNull { findSelectedTab(node.opt(it)) }.firstOrNull()
+            }
+            is JSONArray -> (0 until node.length()).asSequence().mapNotNull { findSelectedTab(node.opt(it)) }.firstOrNull()
+            else -> null
+        }
+        findSelectedTab(root)?.let { selectedTab ->
+            extractFromContinuationItem(selectedTab.opt("content"))?.let { return it }
+        }
+        val actions = root.optJSONArray("onResponseReceivedActions")
+            ?: root.optJSONArray("onResponseReceivedEndpoints")
+        if (actions != null) {
+            for (i in actions.length() - 1 downTo 0) {
+                val action = actions.optJSONObject(i) ?: continue
+                val items = action.optJSONObject("appendContinuationItemsAction")?.optJSONArray("continuationItems")
+                    ?: action.optJSONObject("reloadContinuationItemsCommand")?.optJSONArray("continuationItems")
+                    ?: continue
+                extractFromContinuationItem(items)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun parseCommunityPosts(root: Any?, logSample: Boolean = false): List<CommunityPost> {
         val posts = linkedMapOf<String, CommunityPost>()
         fun collect(value: Any?) {
             when (value) {
@@ -1067,21 +1236,103 @@ object YouTubeRepository {
                         }
                         val content = text(renderer.opt("contentText")) ?: text(renderer.opt("text")).orEmpty()
                         val id = renderer.optString("postId").ifBlank { content.hashCode().toString() }
+                        val actionButtons = renderer.optJSONObject("actionButtons")
+                            ?.optJSONObject("commentActionButtonsRenderer")
+                        val replyBtnText = text(
+                            actionButtons?.optJSONObject("replyButton")
+                                ?.optJSONObject("buttonRenderer")
+                                ?.opt("text")
+                        )?.takeIf { it.firstOrNull()?.isDigit() == true }
                         val commentCount = nestedText(renderer, setOf("replyCount", "replyCountText", "commentCount", "commentCountText"))
-                            ?: buttonText(renderer, setOf("replyButton", "commentButton"))
+                            ?.takeIf { it.firstOrNull()?.isDigit() == true }
+                            ?: replyBtnText
                         val attachment = renderer.opt("backstageAttachment")
                             ?: renderer.opt("attachment")
-                        if (content.isNotBlank()) posts.putIfAbsent(id, CommunityPost(
+                        val poll = extractPostPoll(attachment)
+                        val images = if (poll?.isImagePoll == true) emptyList() else extractPostImages(attachment)
+                        val attachedVideo = extractPostVideo(attachment)
+                        val menuNode = renderer.opt("actionMenu") ?: renderer
+                        val editEndpoint = findObject(menuNode, "updatePostEndpoint")
+                            ?: findObject(menuNode, "updateBackstagePostEndpoint")
+                            ?: findObject(menuNode, "updateCommentEndpoint")
+                            ?: findObject(menuNode, "editBackstagePostEndpoint")
+                            ?: findObject(menuNode, "editPostEndpoint")
+                        val editParams = findString(editEndpoint, "updatePostParams")
+                            ?: findString(editEndpoint, "updateBackstagePostParams")
+                            ?: findString(editEndpoint, "editBackstagePostParams")
+                            ?: findString(editEndpoint, "updateCommentParams")
+                            ?: findString(menuNode, "updatePostParams")
+                            ?: findString(menuNode, "updateBackstagePostParams")
+                            ?: findString(menuNode, "editBackstagePostParams")
+                            ?: findString(menuNode, "updateCommentParams")
+                        val editApiUrl = findString(editEndpoint, "apiUrl")
+                        val deleteEndpoint = findObject(menuNode, "deleteBackstagePostEndpoint")
+                            ?: findObject(menuNode, "performCommentActionEndpoint")
+                            ?: findObject(menuNode, "deletePostEndpoint")
+                        val deleteAction = findString(deleteEndpoint, "deletePostParams")
+                            ?: findString(deleteEndpoint, "deleteBackstagePostParams")
+                            ?: findString(deleteEndpoint, "action")
+                            ?: findString(menuNode, "deletePostParams")
+                            ?: findString(menuNode, "deleteBackstagePostParams")
+                            ?: findString(menuNode, "action")
+                        val deleteApiUrl = findString(deleteEndpoint, "apiUrl")
+                        val likeToggle = actionButtons?.optJSONObject("likeButton")
+                            ?.optJSONObject("toggleButtonRenderer")
+                        val dislikeToggle = actionButtons?.optJSONObject("dislikeButton")
+                            ?.optJSONObject("toggleButtonRenderer")
+                        val isLiked = likeToggle?.optBoolean("isToggled", false) == true ||
+                            renderer.optString("voteStatus").equals("LIKE", ignoreCase = true)
+                        val isDisliked = dislikeToggle?.optBoolean("isToggled", false) == true ||
+                            renderer.optString("voteStatus").equals("DISLIKE", ignoreCase = true)
+                        val rawVoteCount = text(renderer.opt("voteCount"))?.takeIf { it.isNotBlank() }
+                            ?: (if (isLiked) text(likeToggle?.opt("toggledText")) else text(likeToggle?.opt("defaultText")))?.takeIf { it.isNotBlank() }
+                            ?: text(renderer.opt("likeCount"))?.takeIf { it.isNotBlank() }
+                            ?: "0"
+                        val likeAction = findString(likeToggle?.opt("defaultServiceEndpoint"), "action")
+                        val unlikeAction = findString(likeToggle?.opt("toggledServiceEndpoint"), "action")
+                        val dislikeAction = findString(dislikeToggle?.opt("defaultServiceEndpoint"), "action")
+                        val undislikeAction = findString(dislikeToggle?.opt("toggledServiceEndpoint"), "action")
+                        if (logSample && posts.size < 2) {
+                            val menuItemsSummary = (menuNode as? JSONObject)
+                                ?.optJSONObject("menuRenderer")
+                                ?.optJSONArray("items")
+                                ?.let { arr ->
+                                    (0 until arr.length()).mapNotNull { idx ->
+                                        val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                                        val label = text(obj.optJSONObject("menuServiceItemRenderer")?.opt("text"))
+                                            ?: text(obj.optJSONObject("menuNavigationItemRenderer")?.opt("text"))
+                                            ?: "?"
+                                        val keys = obj.keys().asSequence().joinToString(",")
+                                        "$label($keys)"
+                                    }.joinToString("; ")
+                                } ?: "noItems"
+                            AppLog.event("channelPosts sample[$posts.size] id=$id edit=${editParams != null} del=${deleteAction != null} items=[$menuItemsSummary]")
+                        }
+                        if (content.isNotBlank() || images.isNotEmpty() || attachedVideo != null || poll != null) posts.putIfAbsent(id, CommunityPost(
                             id = id,
                             text = content,
                             published = englishRelativeTime(text(renderer.opt("publishedTimeText")).orEmpty()).ifBlank { "Date unavailable" },
-                            likes = englishCountLabel(nestedText(renderer, setOf("voteCount", "likeCount", "likeCountText")).orEmpty(), "likes", "0"),
+                            likes = englishCountLabel(rawVoteCount, "likes", "0"),
                             comments = englishCountLabel(commentCount.orEmpty(), "comments", "0"),
                             // Do not recursively scan the whole renderer here: the first image is
                             // commonly the author's avatar, not the post attachment.
-                            image = attachment?.let(::findLargestPostImage).orEmpty(),
+                            image = images.firstOrNull().orEmpty(),
                             avatar = (renderer.opt("authorThumbnail") ?: renderer.opt("authorPhoto"))
                                 ?.let(::findLargestAvatar).orEmpty(),
+                            images = images,
+                            attachedVideo = attachedVideo,
+                            poll = poll,
+                            editParams = editParams,
+                            editApiUrl = editApiUrl,
+                            deleteAction = deleteAction,
+                            deleteApiUrl = deleteApiUrl,
+                            isOwn = editParams != null || deleteAction != null,
+                            isLiked = isLiked,
+                            isDisliked = isDisliked,
+                            likeAction = likeAction,
+                            unlikeAction = unlikeAction,
+                            dislikeAction = dislikeAction,
+                            undislikeAction = undislikeAction,
                         ))
                     }
                     value.keys().forEach { collect(value.opt(it)) }
@@ -1089,8 +1340,499 @@ object YouTubeRepository {
                 is JSONArray -> for (index in 0 until value.length()) collect(value.opt(index))
             }
         }
-        collect(data)
+        collect(root)
         return posts.values.toList()
+    }
+
+    private fun findPostsTabParams(node: Any?): String? = when (node) {
+        is JSONObject -> {
+            val tab = node.optJSONObject("tabRenderer")
+            if (tab != null) {
+                val browse = tab.optJSONObject("endpoint")?.optJSONObject("browseEndpoint")
+                val url = browse?.optJSONObject("commandMetadata")?.optJSONObject("webCommandMetadata")?.optString("url").orEmpty()
+                val title = tab.optString("title")
+                if (url.endsWith("/posts") || title.equals("Posts", ignoreCase = true) || title.equals("Community", ignoreCase = true)) {
+                    browse?.optString("params")?.takeIf(String::isNotBlank)?.let { return it }
+                }
+            }
+            node.keys().asSequence().mapNotNull { findPostsTabParams(node.opt(it)) }.firstOrNull()
+        }
+        is JSONArray -> (0 until node.length()).asSequence().mapNotNull { findPostsTabParams(node.opt(it)) }.firstOrNull()
+        else -> null
+    }
+
+    private fun extractPostImages(attachment: Any?): List<String> {
+        if (attachment == null) return emptyList()
+        val multi = findObject(attachment, "postMultiImageRenderer")?.optJSONObject("postMultiImageRenderer")
+        if (multi != null) {
+            val array = multi.optJSONArray("images")
+            if (array != null) {
+                return (0 until array.length()).mapNotNull { idx ->
+                    findLargestPostImage(array.opt(idx))
+                }.distinct()
+            }
+        }
+        if (findObject(attachment, "videoRenderer") != null &&
+            findObject(attachment, "backstageImageRenderer") == null
+        ) {
+            return emptyList()
+        }
+        return listOfNotNull(findLargestPostImage(attachment))
+    }
+
+    private fun extractPostPoll(attachment: Any?): CommunityPoll? {
+        val quizRenderer = findObject(attachment, "quizRenderer")?.optJSONObject("quizRenderer")
+        val pollRenderer = quizRenderer ?: findObject(attachment, "pollRenderer")?.optJSONObject("pollRenderer") ?: return null
+        val choices = pollRenderer.optJSONArray("choices") ?: return null
+        val type = pollRenderer.optString("type")
+        val isQuizRenderer = quizRenderer != null
+        val options = (0 until choices.length()).mapNotNull { idx ->
+            val choice = choices.optJSONObject(idx) ?: return@mapNotNull null
+            val choiceText = text(choice.opt("text")).orEmpty()
+            val selected = choice.optBoolean("selected", false) || choice.optBoolean("isSelected", false)
+            val votePercentage = text(choice.opt("votePercentage")).orEmpty()
+            val voteRatio = choice.optDouble("voteRatio", 0.0).toFloat().coerceIn(0f, 1f)
+            val numVotes = choice.optString("numVotes").orEmpty()
+            val choiceImage = choice.opt("image")?.let(::findLargestPostImage).orEmpty()
+            val isCorrect = when {
+                choice.has("isCorrect") -> choice.optBoolean("isCorrect", false)
+                choice.optString("quizOptionType").equals("QUIZ_OPTION_TYPE_CORRECT", ignoreCase = true) -> true
+                else -> null
+            }
+            val explanation = text(choice.opt("explanation"))
+                ?: text(choice.opt("quizExplanation"))
+                ?: ""
+            val selectAction = findNestedObjectValue(
+                choice.opt("selectServiceEndpoint") ?: choice.opt("serviceEndpoint"),
+                "performCommentActionEndpoint",
+            )?.optString("action")?.takeIf(String::isNotBlank)
+            val deselectAction = findNestedObjectValue(choice.opt("deselectServiceEndpoint"), "performCommentActionEndpoint")
+                ?.optString("action")?.takeIf(String::isNotBlank)
+            val voteAction = if (!selected) selectAction else null
+            val unvoteAction = if (isQuizRenderer) null else (deselectAction ?: if (selected) selectAction else null)
+            CommunityPollOption(
+                text = choiceText,
+                selected = selected,
+                votePercentage = votePercentage,
+                voteRatio = voteRatio,
+                numVotes = numVotes,
+                image = choiceImage,
+                isCorrect = isCorrect,
+                explanation = explanation,
+                voteAction = voteAction,
+                unvoteAction = unvoteAction,
+            )
+        }
+        if (options.isEmpty()) return null
+        return CommunityPoll(
+            options = options,
+            totalVotes = text(pollRenderer.opt("totalVotes")).orEmpty(),
+            isQuiz = isQuizRenderer || type.contains("QUIZ", ignoreCase = true) || options.any { it.isCorrect != null || it.explanation.isNotBlank() },
+            isImagePoll = type.contains("IMAGE", ignoreCase = true) || options.any { it.image.isNotBlank() },
+        )
+    }
+
+    fun voteCommunityPoll(post: CommunityPost, choiceIndex: Int): CommunityPost {
+        require(signedIn()) { "Sign in again to vote in polls" }
+        val poll = post.poll ?: error("This post does not contain a poll")
+        val choice = poll.options.getOrNull(choiceIndex) ?: error("Invalid poll option")
+        val action = (if (choice.selected) choice.unvoteAction else choice.voteAction)
+            ?.takeIf(String::isNotBlank)
+            ?: error("Voting is not available for this poll")
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val response = post(
+            "$origin/youtubei/v1/comment/perform_comment_action?key=${bootstrap.key}",
+            JSONObject()
+                .put("context", context("WEB", bootstrap.version))
+                .put("actions", JSONArray().put(action)),
+            origin,
+        )
+        val firstResult = response.optJSONArray("actionResults")?.optJSONObject(0)
+            ?: findNestedObjectValue(response, "actionResult")
+        val status = firstResult?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
+            error(feedback(firstResult) ?: status)
+        }
+        val deselected = firstResult?.optString("feedback") == "FEEDBACK_DESELECT" || choice.selected
+        val updatedOptions = poll.options.mapIndexed { idx, opt ->
+            val nowSelected = !deselected && idx == choiceIndex
+            val swappedAction = if (idx == choiceIndex) {
+                if (nowSelected) {
+                    opt.copy(selected = true, unvoteAction = opt.unvoteAction ?: opt.voteAction, voteAction = opt.voteAction)
+                } else {
+                    opt.copy(selected = false, voteAction = opt.voteAction ?: opt.unvoteAction)
+                }
+            } else {
+                opt.copy(selected = false, voteAction = opt.voteAction ?: opt.unvoteAction)
+            }
+            swappedAction
+        }
+        return post.copy(poll = poll.copy(options = updatedOptions))
+    }
+
+    private fun extractPostVideo(attachment: Any?): FeedItem? {
+        val videoRenderer = findObject(attachment, "videoRenderer")?.optJSONObject("videoRenderer") ?: return null
+        val vid = videoRenderer.optString("videoId").takeIf { it.length == 11 } ?: return null
+        val title = text(videoRenderer.opt("title")).orEmpty().ifBlank { "Video" }
+        val author = text(videoRenderer.opt("ownerText"))
+            ?: text(videoRenderer.opt("shortBylineText"))
+            ?: text(videoRenderer.opt("longBylineText"))
+            ?: ""
+        val thumb = findLargestPostImage(videoRenderer.opt("thumbnail"))
+            ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        return FeedItem(
+            id = vid,
+            title = title,
+            subtitle = author,
+            thumbnail = thumb,
+            thumbnailWidth = 16,
+            thumbnailHeight = 9,
+            channelThumbnail = "",
+            url = "https://www.youtube.com/watch?v=$vid",
+        )
+    }
+
+    fun createCommunityPost(
+        channelUrl: String,
+        text: String,
+        images: List<Pair<ByteArray, String>> = emptyList(),
+        videoId: String? = null,
+        pollType: String = "none",
+        pollOptions: List<CreatePollOptionInput> = emptyList(),
+        scheduledPublishTimeSec: Long? = null,
+    ): CommunityPost? {
+        require(signedIn()) { "Sign in again to create community posts" }
+        val cleanText = text.trim()
+        val cleanVideoId = videoId?.trim()?.takeIf { it.length == 11 }
+        require(cleanText.isNotBlank() || images.isNotEmpty() || cleanVideoId != null) {
+            "Enter post text, attach photos, or link a video"
+        }
+        val origin = "https://www.youtube.com"
+        val base = channelUrl.substringBefore('?').trimEnd('/')
+            .replace("https://music.youtube.com/", "https://www.youtube.com/")
+        val pageUrl = "$base/posts?hl=en"
+        val htmlData = initialData(get(pageUrl))
+        val bootstrap = bootstrap(origin, "WEB")
+        var createParams = findString(htmlData, "createBackstagePostParams")
+            ?: findString(htmlData, "createPostParams")
+        if (createParams == null) {
+            val channelId = Regex("/channel/(UC[A-Za-z0-9_-]+)").find(base)?.groupValues?.getOrNull(1)
+                ?: findString(htmlData, "externalId")?.takeIf { it.startsWith("UC") }
+                ?: findString(htmlData, "channelId")?.takeIf { it.startsWith("UC") }
+                ?: ownChannelUrl().substringAfterLast("/").takeIf { it.startsWith("UC") }
+            if (!channelId.isNullOrBlank()) {
+                val tabParams = findPostsTabParams(htmlData) ?: "EgVwb3N0c_IGBAoCEgA%3D"
+                val browseData = runCatching {
+                    post(
+                        "$origin/youtubei/v1/browse?key=${bootstrap.key}",
+                        JSONObject()
+                            .put("context", context("WEB", bootstrap.version))
+                            .put("browseId", channelId)
+                            .put("params", tabParams),
+                        origin,
+                    )
+                }.getOrNull()
+                createParams = findString(browseData, "createBackstagePostParams")
+                    ?: findString(browseData, "createPostParams")
+                    ?: findString(findObject(browseData, "backstagePostDialogRenderer"), "createCommentParams")
+                    ?: findString(findObject(browseData, "postsCreationDialog"), "createCommentParams")
+            }
+        }
+        if (createParams == null) {
+            AppLog.event("createCommunityPost missing params base=$base hasDialog=${findObject(htmlData, "backstagePostDialogRenderer") != null}")
+            error("YouTube did not expose community post creation parameters for this channel")
+        }
+        val resolvedChannelId = Regex("/channel/(UC[A-Za-z0-9_-]+)").find(base)?.groupValues?.getOrNull(1)
+            ?: findString(htmlData, "externalId")?.takeIf { it.startsWith("UC") }
+            ?: findString(htmlData, "channelId")?.takeIf { it.startsWith("UC") }
+        val blobIds = if (pollType == "none") {
+            images.take(10).map { (bytes, mimeType) ->
+                uploadCommunityPostImage(bytes, mimeType, resolvedChannelId)
+            }
+        } else emptyList()
+        val body = JSONObject()
+            .put("context", context("WEB", bootstrap.version))
+            .put("createBackstagePostParams", createParams)
+            .put("commentText", cleanText)
+        if (blobIds.isNotEmpty()) {
+            val imagesData = JSONArray()
+            blobIds.forEach { blobId ->
+                imagesData.put(
+                    JSONObject()
+                        .put("encryptedBlobId", blobId)
+                        .put(
+                            "previewCoordinates",
+                            JSONObject()
+                                .put("top", 0)
+                                .put("right", 1)
+                                .put("bottom", 1)
+                                .put("left", 0),
+                        )
+                )
+            }
+            body.put("imagesAttachment", JSONObject().put("imagesData", imagesData))
+        }
+        if (cleanVideoId != null && pollType == "none") {
+            body.put("videoAttachment", JSONObject().put("videoId", cleanVideoId))
+        }
+        when (pollType) {
+            "text_poll" -> {
+                val choices = JSONArray()
+                pollOptions.take(4).forEach { opt ->
+                    if (opt.text.isNotBlank()) choices.put(opt.text.trim())
+                }
+                if (choices.length() >= 2) {
+                    body.put("pollAttachment", JSONObject().put("choices", choices))
+                }
+            }
+            "quiz" -> {
+                val options = JSONArray()
+                pollOptions.take(4).forEach { opt ->
+                    if (opt.text.isNotBlank()) {
+                        val pollOpt = JSONObject().put("text", opt.text.trim())
+                        if (opt.explanation.isNotBlank()) {
+                            pollOpt.put("explanation", opt.explanation.trim())
+                        }
+                        options.put(
+                            JSONObject()
+                                .put("pollOption", pollOpt)
+                                .put("isCorrect", opt.isCorrect)
+                        )
+                    }
+                }
+                if (options.length() >= 2) {
+                    body.put("quizAttachmentData", JSONObject().put("options", options))
+                }
+            }
+            "image_poll" -> {
+                val options = JSONArray()
+                pollOptions.take(4).forEachIndexed { idx, opt ->
+                    val imgBytes = opt.imageBytes
+                    if (imgBytes != null && imgBytes.isNotEmpty()) {
+                        val blobId = uploadCommunityPostImage(imgBytes, opt.imageMimeType, resolvedChannelId)
+                        options.put(
+                            JSONObject()
+                                .put("text", opt.text.trim())
+                                .put(
+                                    "image",
+                                    JSONObject()
+                                        .put("id", idx)
+                                        .put("naturalWidth", opt.imageWidth.coerceAtLeast(1))
+                                        .put("naturalHeight", opt.imageHeight.coerceAtLeast(1))
+                                        .put(
+                                            "previewCoordinates",
+                                            JSONObject()
+                                                .put("top", 0)
+                                                .put("right", 1)
+                                                .put("bottom", 1)
+                                                .put("left", 0),
+                                        )
+                                        .put("encryptedBlobId", blobId),
+                                )
+                        )
+                    }
+                }
+                if (options.length() >= 2) {
+                    body.put("pollAttachmentData", JSONObject().put("options", options))
+                }
+            }
+        }
+        if (scheduledPublishTimeSec != null && scheduledPublishTimeSec > 0L) {
+            body.put("scheduledPublishTimeSec", scheduledPublishTimeSec.toString())
+        }
+        val response = post("$origin/youtubei/v1/backstage/create_post?key=${bootstrap.key}", body, origin)
+        val result = findNestedObjectValue(response, "actionResult")
+        val status = result?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
+            error(feedback(result) ?: status)
+        }
+        return parseCommunityPosts(response).firstOrNull()
+    }
+
+    private fun uploadCommunityPostImage(bytes: ByteArray, mimeType: String, channelId: String? = null): String {
+        val origin = "https://www.youtube.com"
+        val uploadEndpoint = "$origin/channel_image_upload/posts"
+        val cookie = cookies(origin)
+        val formMediaType = "application/x-www-form-urlencoded;charset=UTF-8".toMediaType()
+        val referer = if (!channelId.isNullOrBlank()) "$origin/channel/$channelId/posts" else "$origin/"
+        val startReq = Request.Builder()
+            .url(uploadEndpoint)
+            .header("User-Agent", UA)
+            .header("Origin", origin)
+            .header("Referer", referer)
+            .header("Accept", "*/*")
+            .header("X-Goog-Upload-Protocol", "resumable")
+            .header("X-Goog-Upload-Command", "start")
+            .header("X-Goog-Upload-Header-Content-Length", bytes.size.toString())
+            .apply {
+                channelId?.takeIf(String::isNotBlank)?.let { header("X-YouTube-ChannelId", it) }
+                if (cookie.isNotBlank()) header("Cookie", cookie)
+            }
+            .post(ByteArray(0).toRequestBody(formMediaType))
+            .build()
+        var chunkGranularity = 262144
+        val uploadUrl = client.newCall(startReq).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                AppLog.event("uploadCommunityPostImage start failed code=${resp.code} body=${raw.take(250)}")
+                error("Image upload start failed (HTTP ${resp.code})")
+            }
+            resp.header("X-Goog-Upload-Chunk-Granularity")?.toIntOrNull()?.takeIf { it > 0 }?.let { chunkGranularity = it }
+            resp.header("X-Goog-Upload-URL")?.takeIf(String::isNotBlank)
+                ?: runCatching { JSONObject(raw).optString("encryptedBlobId").takeIf(String::isNotBlank) }.getOrNull()
+                    ?.let { return it }
+                ?: error("YouTube did not return an upload URL")
+        }
+        val chunkSize = chunkGranularity.coerceAtLeast(262144)
+        var offset = 0
+        var finalRaw = ""
+        while (offset < bytes.size) {
+            val end = minOf(offset + chunkSize, bytes.size)
+            val isLast = end >= bytes.size
+            val command = if (isLast) "upload, finalize" else "upload"
+            val chunk = bytes.copyOfRange(offset, end)
+            val chunkReq = Request.Builder()
+                .url(uploadUrl)
+                .header("User-Agent", UA)
+                .header("Origin", origin)
+                .header("Referer", referer)
+                .header("Accept", "*/*")
+                .header("X-Goog-Upload-Command", command)
+                .header("X-Goog-Upload-Offset", offset.toString())
+                .apply {
+                    channelId?.takeIf(String::isNotBlank)?.let { header("X-YouTube-ChannelId", it) }
+                    if (cookie.isNotBlank()) header("Cookie", cookie)
+                }
+                .post(chunk.toRequestBody(formMediaType))
+                .build()
+            client.newCall(chunkReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    AppLog.event("uploadCommunityPostImage chunk offset=$offset/$end cmd=$command code=${resp.code} body=${raw.take(250)}")
+                    error("Image upload failed (HTTP ${resp.code})")
+                }
+                if (isLast) finalRaw = raw
+            }
+            offset = end
+        }
+        val json = runCatching { JSONObject(finalRaw) }.getOrNull()
+        return json?.optString("encryptedBlobId")?.takeIf(String::isNotBlank)
+            ?: findString(json, "encryptedBlobId")
+            ?: error("YouTube did not return encryptedBlobId")
+    }
+
+    fun updateCommunityPost(post: CommunityPost, newText: String): CommunityPost {
+        require(signedIn()) { "Sign in again to edit community posts" }
+        val params = post.editParams?.takeIf(String::isNotBlank) ?: error("This post cannot be edited")
+        val clean = newText.trim()
+        require(clean.isNotBlank()) { "Post text cannot be empty" }
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val apiPath = post.editApiUrl?.takeIf { it.startsWith("/") } ?: "/youtubei/v1/backstage/update_post"
+        val candidates = if (apiPath.contains("comment")) {
+            listOf("updateCommentParams" to "commentText")
+        } else {
+            listOf(
+                "updateBackstagePostParams" to "commentText",
+                "updatePostParams" to "postText",
+                "updatePostParams" to "commentText",
+            )
+        }
+        var response: JSONObject? = null
+        var lastError: Throwable? = null
+        for ((pKey, tKey) in candidates) {
+            val attempt = runCatching {
+                post(
+                    "$origin$apiPath?key=${bootstrap.key}",
+                    JSONObject()
+                        .put("context", context("WEB", bootstrap.version))
+                        .put(pKey, params)
+                        .put(tKey, clean),
+                    origin,
+                )
+            }
+            if (attempt.isSuccess) {
+                response = attempt.getOrThrow()
+                break
+            }
+            lastError = attempt.exceptionOrNull()
+        }
+        val finalResponse = response ?: throw (lastError ?: IllegalStateException("Could not update post"))
+        val result = findNestedObjectValue(finalResponse, "actionResult")
+        val status = result?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
+            error(feedback(result) ?: status)
+        }
+        return post.copy(text = clean)
+    }
+
+    fun deleteCommunityPost(post: CommunityPost) {
+        require(signedIn()) { "Sign in again to delete community posts" }
+        val action = post.deleteAction?.takeIf(String::isNotBlank) ?: error("This post cannot be deleted")
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val apiPath = post.deleteApiUrl?.takeIf { it.startsWith("/") }
+            ?: if (action.length > 64 && !post.deleteApiUrl.orEmpty().contains("delete_post")) {
+                "/youtubei/v1/comment/perform_comment_action"
+            } else {
+                "/youtubei/v1/backstage/delete_post"
+            }
+        val body = JSONObject().put("context", context("WEB", bootstrap.version))
+        if (apiPath.contains("perform_comment_action")) {
+            body.put("actions", JSONArray().put(action))
+        } else {
+            body.put("deletePostParams", action)
+        }
+        val response = post("$origin$apiPath?key=${bootstrap.key}", body, origin)
+        val result = findNestedObjectValue(response, "actionResult")
+        val status = result?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
+            error(feedback(result) ?: status)
+        }
+    }
+
+    fun reactToCommunityPost(post: CommunityPost, like: Boolean): CommunityPost {
+        require(signedIn()) { "Sign in again to react to community posts" }
+        val (action, nextLiked, nextDisliked) = if (like) {
+            if (post.isLiked) Triple(post.unlikeAction, false, false)
+            else Triple(post.likeAction, true, false)
+        } else {
+            if (post.isDisliked) Triple(post.undislikeAction, false, false)
+            else Triple(post.dislikeAction, false, true)
+        }
+        val token = action?.takeIf(String::isNotBlank)
+            ?: error("Reaction is not available for this post")
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val response = post(
+            "$origin/youtubei/v1/comment/perform_comment_action?key=${bootstrap.key}",
+            JSONObject()
+                .put("context", context("WEB", bootstrap.version))
+                .put("actions", JSONArray().put(token)),
+            origin,
+        )
+        val result = findNestedObjectValue(response, "actionResult")
+        val status = result?.optString("status").orEmpty()
+        if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
+            error(feedback(result) ?: status)
+        }
+        val numericCount = Regex("^(\\d+)\\b").find(post.likes.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val updatedLikes = if (numericCount != null) {
+            val delta = when {
+                nextLiked && !post.isLiked -> 1
+                !nextLiked && post.isLiked -> -1
+                else -> 0
+            }
+            englishCountLabel((numericCount + delta).coerceAtLeast(0).toString(), "likes", "0")
+        } else {
+            post.likes
+        }
+        return post.copy(
+            isLiked = nextLiked,
+            isDisliked = nextDisliked,
+            likes = updatedLikes,
+        )
     }
 
     fun channelPage(channelUrl: String, tab: String = "videos"): NativeChannelPage {
@@ -1148,26 +1890,77 @@ object YouTubeRepository {
                 list.distinctBy { it.id }
             }
         }
-        val parsed = parseItems(root).filter { !it.channel && !it.playlist }
-        val allItems = (upcomingItems + parsed).filter { !it.channel && !it.playlist }
+        val verified = hasVerifiedBadge(header)
+        val parsed = parseItems(root).filter { !it.channel && !it.playlist && (tab != "shorts" || it.short) }
+        val allItems = (upcomingItems + parsed).filter { !it.channel && !it.playlist && (tab != "shorts" || it.short) }
         val items = allItems.map { item ->
+            val resolvedName = name.ifBlank { item.subtitle.takeUnless { it == "Unknown channel" }.orEmpty() }
+            if (item.id.length == 11 && resolvedName.isNotBlank()) {
+                seedVideoDetails(item.id, item.title, resolvedName, base, avatar, isUpcoming = item.upcoming)
+            }
             item.copy(
-                subtitle = item.subtitle.takeUnless { it == "Unknown channel" }.orEmpty().ifBlank { name },
+                subtitle = resolvedName,
                 channelThumbnail = item.channelThumbnail.ifBlank { avatar },
+                channelVerified = item.channelVerified || verified,
                 channelUrl = base,
                 short = tab == "shorts",
                 url = if (tab == "shorts") "https://www.youtube.com/shorts/${item.id}" else item.url,
             )
         }.distinctBy { it.id }
-        return NativeChannelPage(id, name, avatar, banner, description, subscribers, items)
+        return NativeChannelPage(id, name, avatar, banner, description, subscribers, items, findChannelTabContinuation(root), verified = verified)
+    }
+
+    fun channelPageMore(
+        channelUrl: String,
+        tab: String,
+        continuation: String,
+        channelName: String,
+        channelAvatar: String,
+        channelVerified: Boolean = false,
+    ): Pair<List<FeedItem>, String?> {
+        val base = channelUrl.substringBefore('?').trimEnd('/')
+            .removeSuffix("/videos").removeSuffix("/shorts").removeSuffix("/streams").removeSuffix("/live")
+        val origin = "https://www.youtube.com"
+        val bootstrap = bootstrap(origin, "WEB")
+        val response = post(
+            "$origin/youtubei/v1/browse?key=${bootstrap.key}",
+            JSONObject()
+                .put("context", context("WEB", bootstrap.version))
+                .put("continuation", continuation),
+            origin,
+        )
+        val items = parseItems(response)
+            .filter { !it.channel && !it.playlist && (tab != "shorts" || it.short) }
+            .map { item ->
+                val resolvedName = channelName.ifBlank { item.subtitle.takeUnless { it == "Unknown channel" }.orEmpty() }
+                if (item.id.length == 11 && resolvedName.isNotBlank()) {
+                    seedVideoDetails(item.id, item.title, resolvedName, base, channelAvatar, isUpcoming = item.upcoming)
+                }
+                item.copy(
+                    subtitle = resolvedName,
+                    channelThumbnail = item.channelThumbnail.ifBlank { channelAvatar },
+                    channelVerified = item.channelVerified || channelVerified,
+                    channelUrl = base,
+                    short = tab == "shorts",
+                    url = if (tab == "shorts") "https://www.youtube.com/shorts/${item.id}" else item.url,
+                )
+            }
+            .distinctBy { it.id }
+        val next = findChannelTabContinuation(response)?.takeIf { it != continuation }
+        AppLog.event("channelPageMore tab=$tab items=${items.size} next=${next != null}")
+        return items to next
     }
 
     fun communityPostComments(postId: String): List<CommunityComment> = communityPostThread(postId).comments
 
     fun communityPostThread(postId: String): CommunityPostThread {
         val postUrl = "https://www.youtube.com/post/$postId"
-        val authenticatedData = initialData(get(postUrl))
-        var createCommentParams = findString(authenticatedData, "createCommentParams")
+        val authenticatedData = if (signedIn()) {
+            runCatching { initialData(get(postUrl, WEB_PLAYER_UA)) }.getOrNull()
+        } else {
+            null
+        }
+        var createCommentParams = authenticatedData?.let { findString(it, "createCommentParams") }
         // Public and signed-in post pages issue different continuation tokens. Reusing the
         // signed-in token without account headers still requests the entity-less response.
         val publicHtml = getPublicHtml("$postUrl?hl=en")
@@ -1207,6 +2000,12 @@ object YouTubeRepository {
                 val body = scalar(properties, "content").orEmpty()
                 if (firstEntityShape == null) firstEntityShape = "entityKeys=${entity.keys().asSequence().joinToString(",")} properties=${properties?.javaClass?.simpleName} author=${author?.javaClass?.simpleName} toolbar=${toolbar?.javaClass?.simpleName} id=${id.length} body=${body.length}"
                 if (id.isBlank() || body.isBlank()) return
+                val authorChannelId = scalar(author, "channelId") ?: scalar(author, "browseId")
+                val ownByEntity = (author as? JSONObject)?.optBoolean("isCurrentUser", false) == true ||
+                    (!authorChannelId.isNullOrBlank() && authorChannelId == signedInCommentChannelId)
+                if (directItems == 0) {
+                    AppLog.event("community comment first signedCh=$signedInCommentChannelId authorCh=$authorChannelId own=$ownByEntity")
+                }
                 comments[id] = CommunityComment(
                     id = id,
                     author = scalar(author, "displayName")
@@ -1217,6 +2016,7 @@ object YouTubeRepository {
                     likes = scalar(toolbar, "likeCountNotliked")
                         ?: scalar(toolbar, "likeCountA11y").orEmpty(),
                     avatar = highResolutionAvatarUrl(scalar(author, "avatarThumbnailUrl").orEmpty()),
+                    isOwn = ownByEntity,
                 )
                 directItems++
             }
@@ -1266,18 +2066,57 @@ object YouTubeRepository {
         // renderers as watch pages. Using arbitrary page continuations can select a post/feed
         // continuation instead, yielding empty comments or author-less placeholder entities.
         val initialPublicContinuation = findPostCommentsContinuation(data)?.token
+        val initialSignedContinuation = authenticatedData?.let { findPostCommentsContinuation(it)?.token } ?: initialPublicContinuation
         var continuation = initialPublicContinuation
         if (YouTubeRepository.signedIn()) {
-            initialPublicContinuation?.let { signedToken ->
+            initialSignedContinuation?.let { signedToken ->
                 val signedBootstrap = bootstrap("https://www.youtube.com", "WEB")
                 ensureSignedInCommentChannelId(signedBootstrap.origin, signedBootstrap)
+                val desktopContext = context("WEB", signedBootstrap.version).apply {
+                    optJSONObject("client")?.apply {
+                        put("platform", "DESKTOP")
+                        put("userAgent", WEB_PLAYER_UA)
+                        put("originalUrl", postUrl)
+                    }
+                }
                 val signedPage = runCatching {
                     post("https://www.youtube.com/youtubei/v1/browse?key=${signedBootstrap.key}",
-                        JSONObject().put("context", context("WEB", signedBootstrap.version)).put("continuation", signedToken), signedBootstrap.origin)
+                        JSONObject().put("context", desktopContext).put("continuation", signedToken), signedBootstrap.origin, userAgent = WEB_PLAYER_UA)
                 }.getOrNull()
                 if (signedPage != null) {
                     createCommentParams = createCommentParams ?: findString(signedPage, "createCommentParams")
-                    val signedItems = parseVideoCommentPage(signedPage).items
+                    var signedItems = parseVideoCommentPage(signedPage).items
+                    if (signedItems.none { it.updateParams != null || it.deleteParams != null } && authenticatedData != null) {
+                        val htmlItems = parseVideoCommentPage(authenticatedData).items
+                        if (htmlItems.any { it.updateParams != null || it.deleteParams != null }) {
+                            signedItems = htmlItems
+                        }
+                    }
+                    if (signedItems.none { it.updateParams != null || it.deleteParams != null }) {
+                        val androidContext = JSONObject().put(
+                            "client",
+                            JSONObject()
+                                .put("clientName", "ANDROID")
+                                .put("clientVersion", "19.44.38")
+                                .put("androidSdkVersion", 34)
+                                .put("hl", "en")
+                                .put("gl", "US"),
+                        )
+                        val androidPage = runCatching {
+                            post(
+                                "https://www.youtube.com/youtubei/v1/browse?key=${signedBootstrap.key}",
+                                JSONObject().put("context", androidContext).put("continuation", signedToken),
+                                signedBootstrap.origin,
+                            )
+                        }.getOrNull()
+                        if (androidPage != null) {
+                            val androidItems = parseVideoCommentPage(androidPage).items
+                            AppLog.event("community android signed items=${androidItems.size} own=${androidItems.count { it.isOwn }} edit=${androidItems.count { it.updateParams != null }} del=${androidItems.count { it.deleteParams != null }}")
+                            if (androidItems.any { it.updateParams != null || it.deleteParams != null || it.isOwn }) {
+                                signedItems = androidItems
+                            }
+                        }
+                    }
                     val soleReplyParams = findString(signedPage, "createReplyParams").takeIf { signedItems.size == 1 }
                     signedItems.forEach { signedCommentActions[it.id] = if (it.createReplyParams == null) it.copy(createReplyParams = soleReplyParams) else it }
                     AppLog.event("community signed comment actions items=${signedCommentActions.size} replyable=${signedCommentActions.values.count { it.createReplyParams != null }} own=${signedCommentActions.values.count { it.isOwn }} editable=${signedCommentActions.values.count { it.updateParams != null }} deletable=${signedCommentActions.values.count { it.deleteParams != null }}")
@@ -1358,10 +2197,17 @@ object YouTubeRepository {
         val signedBootstrap = bootstrap("https://www.youtube.com", "WEB")
         ensureSignedInCommentChannelId(signedBootstrap.origin, signedBootstrap)
         val signedResponse = if (signedIn()) runCatching {
+            val desktopContext = context("WEB", signedBootstrap.version).apply {
+                optJSONObject("client")?.apply {
+                    put("platform", "DESKTOP")
+                    put("userAgent", WEB_PLAYER_UA)
+                }
+            }
             post(
                 "https://www.youtube.com/youtubei/v1/browse?key=${signedBootstrap.key}",
-                JSONObject().put("context", context("WEB", signedBootstrap.version)).put("continuation", continuation),
+                JSONObject().put("context", desktopContext).put("continuation", continuation),
                 signedBootstrap.origin,
+                userAgent = WEB_PLAYER_UA,
             )
         }.getOrNull() else null
         val signedPage = signedResponse?.let(::parseVideoCommentPage)
@@ -1427,7 +2273,7 @@ object YouTubeRepository {
         )
     }
 
-    fun deleteCommunityComment(postId: String, comment: CommunityComment) {
+    fun deleteCommunityComment(postId: String, comment: CommunityComment, allowModeration: Boolean = false) {
         deleteComment("", VideoComment(
             id = comment.id,
             author = comment.author,
@@ -1435,9 +2281,9 @@ object YouTubeRepository {
             published = comment.published,
             likes = comment.likes,
             avatar = comment.avatar,
-            isOwn = comment.isOwn,
+            isOwn = comment.isOwn || allowModeration,
             deleteParams = comment.deleteParams ?: deleteCommentParams(postId, comment.id),
-        ))
+        ), allowModeration = allowModeration)
     }
 
     private fun signedInChannelInfo(): ChannelInfo {
@@ -1983,8 +2829,6 @@ object YouTubeRepository {
         if (!signedIn()) return emptyList()
         if (music) return musicSearchSuggestions("").filter { it.feedbackToken != null }.distinctBy { it.text.lowercase() }
 
-        googleActivitySearchHistory().takeIf { it.isNotEmpty() }?.let { return it }
-
         val fromHistoryPage = runCatching {
             val root = initialData(get("https://www.youtube.com/feed/history/search_history?hl=en"))
             val entries = linkedMapOf<String, AccountSearchEntry>()
@@ -2009,6 +2853,8 @@ object YouTubeRepository {
             entries.values.toList()
         }.getOrDefault(emptyList())
         if (fromHistoryPage.isNotEmpty()) return fromHistoryPage
+
+        googleActivitySearchHistory().takeIf { it.isNotEmpty() }?.let { return it }
         return emptyList()
     }
 
@@ -2071,23 +2917,198 @@ object YouTubeRepository {
         return result.get()
     }
 
-    fun removeSearchHistoryEntry(entry: AccountSearchEntry): Boolean {
-        val token = entry.feedbackToken ?: return false
-        val origin = "https://music.youtube.com"
-        val bootstrap = bootstrap(origin, "WEB_REMIX")
-        val response = post("$origin/youtubei/v1/feedback?key=${bootstrap.key}", JSONObject()
-            .put("context", context("WEB_REMIX", bootstrap.version))
-            .put("feedbackTokens", JSONArray().put(token)), origin)
-        return response.optJSONArray("feedbackResponses")?.optJSONObject(0)?.optBoolean("isProcessed", true) != false
+    fun removeSearchHistoryEntry(entry: AccountSearchEntry, music: Boolean = true): Boolean {
+        val token = entry.feedbackToken
+        if (!token.isNullOrBlank()) {
+            val origin = if (music) "https://music.youtube.com" else "https://www.youtube.com"
+            val clientName = if (music) "WEB_REMIX" else "WEB"
+            val bootstrap = bootstrap(origin, clientName)
+            val response = post("$origin/youtubei/v1/feedback?key=${bootstrap.key}", JSONObject()
+                .put("context", context(clientName, bootstrap.version))
+                .put("feedbackTokens", JSONArray().put(token)), origin)
+            return response.optJSONArray("feedbackResponses")?.optJSONObject(0)?.optBoolean("isProcessed", true) != false
+        }
+        return deleteFromGoogleActivitySearchHistory(entry.text)
     }
 
-    fun clearAccountSearchHistory(): Boolean {
+    fun clearAccountSearchHistory(music: Boolean = false, entries: List<AccountSearchEntry> = emptyList()): Boolean {
         require(signedIn()) { "Sign in again to clear search history" }
-        val origin = "https://www.youtube.com"
-        val bootstrap = bootstrap(origin, "WEB")
-        post("$origin/youtubei/v1/history/clear_search_history?key=${bootstrap.key}", JSONObject()
-            .put("context", context("WEB", bootstrap.version)), origin)
-        return true
+        val tokens = entries.mapNotNull { it.feedbackToken?.takeIf(String::isNotBlank) }.distinct()
+        var clearedAny = false
+        if (tokens.isNotEmpty()) {
+            val origin = if (music) "https://music.youtube.com" else "https://www.youtube.com"
+            val clientName = if (music) "WEB_REMIX" else "WEB"
+            val bootstrap = bootstrap(origin, clientName)
+            val response = post("$origin/youtubei/v1/feedback?key=${bootstrap.key}", JSONObject()
+                .put("context", context(clientName, bootstrap.version))
+                .put("feedbackTokens", JSONArray(tokens)), origin)
+            if (response.optJSONArray("feedbackResponses")?.optJSONObject(0)?.optBoolean("isProcessed", true) != false) {
+                clearedAny = true
+            }
+        }
+        runCatching {
+            val origin = "https://www.youtube.com"
+            val bootstrap = bootstrap(origin, "WEB")
+            post("$origin/youtubei/v1/history/clear_search_history?key=${bootstrap.key}", JSONObject()
+                .put("context", context("WEB", bootstrap.version)), origin)
+            clearedAny = true
+        }
+        if (music) {
+            runCatching {
+                val origin = "https://music.youtube.com"
+                val bootstrap = bootstrap(origin, "WEB_REMIX")
+                post("$origin/youtubei/v1/history/clear_search_history?key=${bootstrap.key}", JSONObject()
+                    .put("context", context("WEB_REMIX", bootstrap.version)), origin)
+                clearedAny = true
+            }
+        } else if (tokens.isEmpty()) {
+            if (clearGoogleActivitySearchHistory()) clearedAny = true
+        }
+        return clearedAny
+    }
+
+    private fun deleteFromGoogleActivitySearchHistory(queryText: String): Boolean {
+        val latch = CountDownLatch(1)
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val escaped = JSONObject.quote(queryText.trim())
+        Handler(Looper.getMainLooper()).post {
+            val webView = WebView(MaterialYtApp.instance)
+            var finished = false
+            fun complete(value: Boolean) {
+                if (finished) return
+                finished = true
+                ok.set(value)
+                runCatching { webView.stopLoading(); webView.destroy() }
+                latch.countDown()
+            }
+            Handler(Looper.getMainLooper()).postDelayed({ complete(false) }, 14_000)
+            webView.settings.javaScriptEnabled = true
+            webView.settings.domStorageEnabled = true
+            webView.settings.userAgentString = UA
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (finished) return@postDelayed
+                        val script = """
+                            (() => {
+                              const target = $escaped.toLowerCase();
+                              const anchors = [...document.querySelectorAll('a[href]')];
+                              for (const a of anchors) {
+                                let href = a.href || '';
+                                try { href = decodeURIComponent(href); } catch (_) {}
+                                const m = href.match(/[?&]search_query=([^&#]+)/);
+                                const q = m ? decodeURIComponent(m[1].replace(/\+/g, ' ')).trim().toLowerCase() : (a.innerText || '').trim().toLowerCase();
+                                if (q === target) {
+                                  let el = a.parentElement;
+                                  for (let i = 0; i < 6 && el; i++) {
+                                    const distinctQueries = new Set(
+                                      [...el.querySelectorAll('a[href*="search_query="]')].map(x => x.href)
+                                    );
+                                    if (distinctQueries.size > 1) break;
+                                    const btn = [...el.querySelectorAll('button, [role="button"]')].find(b => {
+                                      const lbl = (b.getAttribute('aria-label') || '').trim();
+                                      return /delete.*item|remove|excluir/i.test(lbl) || (/^delete$/i.test(lbl) && i <= 4);
+                                    });
+                                    if (btn) {
+                                      const lbl = (btn.getAttribute('aria-label') || btn.innerText || '').trim();
+                                      btn.click();
+                                      return JSON.stringify({ ok: true, label: lbl, depth: i });
+                                    }
+                                    el = el.parentElement;
+                                  }
+                                }
+                              }
+                              return JSON.stringify({ ok: false, label: '', depth: -1 });
+                            })()
+                        """.trimIndent()
+                        view.evaluateJavascript(script) { encoded ->
+                            val parsed = runCatching {
+                                val jsonText = org.json.JSONTokener(encoded).nextValue() as? String ?: "{}"
+                                JSONObject(jsonText)
+                            }.getOrNull()
+                            val clicked = parsed?.optBoolean("ok") == true
+                            val label = parsed?.optString("label").orEmpty()
+                            val depth = parsed?.optInt("depth", -1) ?: -1
+                            AppLog.event("Google Activity delete query=${queryText.trim()} clicked=$clicked depth=$depth label=$label")
+                            if (clicked) Handler(Looper.getMainLooper()).postDelayed({ complete(true) }, 2_500)
+                            else complete(false)
+                        }
+                    }, 2_200)
+                }
+            }
+            webView.loadUrl("https://myactivity.google.com/product/youtube?restrict=search&hl=en")
+        }
+        latch.await(15, TimeUnit.SECONDS)
+        return ok.get()
+    }
+
+    private fun clearGoogleActivitySearchHistory(): Boolean {
+        val latch = CountDownLatch(1)
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        Handler(Looper.getMainLooper()).post {
+            val webView = WebView(MaterialYtApp.instance)
+            var finished = false
+            fun complete(value: Boolean) {
+                if (finished) return
+                finished = true
+                ok.set(value)
+                runCatching { webView.stopLoading(); webView.destroy() }
+                latch.countDown()
+            }
+            Handler(Looper.getMainLooper()).postDelayed({ complete(false) }, 16_000)
+            webView.settings.javaScriptEnabled = true
+            webView.settings.domStorageEnabled = true
+            webView.settings.userAgentString = UA
+            webView.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (finished) return@postDelayed
+                        val openDeleteMenu = """
+                            (() => {
+                              const btns = [...document.querySelectorAll('button, [role="button"]')];
+                              const del = btns.find(b => /^(delete|excluir)$/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+                              if (del) { del.click(); return true; }
+                              return false;
+                            })()
+                        """.trimIndent()
+                        view.evaluateJavascript(openDeleteMenu) { opened ->
+                            if (opened != "true") { complete(false); return@evaluateJavascript }
+                            Handler(Looper.getMainLooper()).postDelayed({
+                                if (finished) return@postDelayed
+                                val pickAllTime = """
+                                    (() => {
+                                      const items = [...document.querySelectorAll('[role="menuitem"], button, li')];
+                                      const allTime = items.find(el => /all\s*time|todo\s*o\s*per/i.test((el.innerText || '').trim()));
+                                      if (allTime) { allTime.click(); return true; }
+                                      return false;
+                                    })()
+                                """.trimIndent()
+                                view.evaluateJavascript(pickAllTime) { picked ->
+                                    if (picked != "true") { complete(false); return@evaluateJavascript }
+                                    Handler(Looper.getMainLooper()).postDelayed({
+                                        if (finished) return@postDelayed
+                                        val confirmDelete = """
+                                            (() => {
+                                              const btns = [...document.querySelectorAll('button, [role="button"]')];
+                                              const confirm = btns.reverse().find(b => /^(delete|excluir|ok)$/i.test((b.innerText || '').trim()));
+                                              if (confirm) { confirm.click(); return true; }
+                                              return false;
+                                            })()
+                                        """.trimIndent()
+                                        view.evaluateJavascript(confirmDelete) { confirmed ->
+                                            Handler(Looper.getMainLooper()).postDelayed({ complete(confirmed == "true") }, 1_500)
+                                        }
+                                    }, 1_000)
+                                }
+                            }, 800)
+                        }
+                    }, 2_200)
+                }
+            }
+            webView.loadUrl("https://myactivity.google.com/product/youtube?restrict=search&hl=en")
+        }
+        latch.await(17, TimeUnit.SECONDS)
+        return ok.get()
     }
 
     private fun musicSearchSuggestions(query: String): List<AccountSearchEntry> {
@@ -3873,11 +4894,13 @@ object YouTubeRepository {
         is JSONObject -> {
             val style = value.optString("style")
             val iconType = value.optJSONObject("icon")?.optString("iconType").orEmpty()
+            val imageName = value.optString("imageName")
             val badgeType = value.optString("badgeStyle").ifBlank { value.optString("badgeType") }
             style.contains("VERIFIED", ignoreCase = true) ||
                 badgeType.contains("VERIFIED", ignoreCase = true) ||
                 iconType.contains("VERIFIED", ignoreCase = true) ||
                 iconType == "CHECK_CIRCLE_THICK" ||
+                imageName in setOf("CHECK_CIRCLE_FILLED", "CHECK_CIRCLE_THICK", "AUDIO_BADGE") ||
                 value.keys().asSequence().any { hasVerifiedBadge(value.opt(it)) }
         }
         is JSONArray -> (0 until value.length()).any { hasVerifiedBadge(value.opt(it)) }
@@ -3916,7 +4939,8 @@ object YouTubeRepository {
         authorization(origin)?.let { put("Authorization", it) }
         put("Origin", origin)
         put("X-Origin", origin)
-        put("X-Goog-AuthUser", "0")
+        put("X-Goog-AuthUser", sessionIndices[origin] ?: "0")
+        delegatedSessionIds[origin]?.takeIf { it.isNotBlank() }?.let { put("X-Goog-PageId", it) }
         put("X-Youtube-Bootstrap-Logged-In", signedIn().toString())
         put("User-Agent", UA)
     }
@@ -4046,9 +5070,9 @@ object YouTubeRepository {
         return createdComment(editResponse, clean)
     }
 
-    fun deleteComment(videoId: String, comment: VideoComment) {
+    fun deleteComment(videoId: String, comment: VideoComment, allowModeration: Boolean = false) {
         require(signedIn()) { "Sign in again to delete comments" }
-        require(comment.isOwn) { "You can only delete your own comments" }
+        require(comment.isOwn || allowModeration) { "You can only delete your own comments" }
         val origin = "https://www.youtube.com"
         val bootstrap = bootstrap(origin, "WEB")
         val action = comment.deleteParams ?: deleteCommentParams(videoId, comment.id)
@@ -4225,13 +5249,15 @@ object YouTubeRepository {
             ?: findString(toolbarSurface, "updateReplyParams")
             ?: findString(commentSurface, "updateReplyParams")
             ?: findString(sharedPayload, "updateReplyParams")
+            ?: findMenuCommand(toolbarSurface, "Edit", "updateReplyParams")
             ?: findMenuCommand(root, "Edit", "updateReplyParams")
-        val updateApiUrl = findMenuCommand(root, "Edit", "apiUrl")
+        val updateApiUrl = findMenuCommand(toolbarSurface, "Edit", "apiUrl") ?: findMenuCommand(root, "Edit", "apiUrl")
         val updateParams = findString(root, "updateCommentParams")
             ?: findString(commentPayload, "updateCommentParams")
             ?: findString(toolbarSurface, "updateCommentParams")
             ?: findString(commentSurface, "updateCommentParams")
             ?: findString(sharedPayload, "updateCommentParams")
+            ?: findMenuCommand(toolbarSurface, "Edit", "updateCommentParams")
             ?: findMenuCommand(root, "Edit", "updateCommentParams")
             ?: updateReplyParams
         val deleteParams = findString(root, "deleteCommentParams")
@@ -4239,6 +5265,7 @@ object YouTubeRepository {
             ?: findString(toolbarSurface, "deleteCommentParams")
             ?: findString(commentSurface, "deleteCommentParams")
             ?: findString(sharedPayload, "deleteCommentParams")
+            ?: findMenuCommand(toolbarSurface, "Delete", "action")
             ?: findMenuCommand(commentSurface, "Delete", "action")
             ?: findMenuCommand(sharedPayload, "Delete", "action")
             ?: findMenuCommand(root, "Delete", "action")
@@ -4344,6 +5371,13 @@ object YouTubeRepository {
         Regex("\"VISITOR_DATA\":\"([^\"]+)").find(html)?.groupValues?.get(1)?.let { visitorData[baseOrigin] = it }
         val dataSyncId = Regex("\"DATASYNC_ID\":\"([^\"]+)").find(html)?.groupValues?.get(1).orEmpty()
             .substringBefore("||").trim()
+        val delegatedId = Regex("\"DELEGATED_SESSION_ID\":\"([^\"]+)").find(html)?.groupValues?.get(1).orEmpty().trim()
+        if (delegatedId.isNotBlank()) delegatedSessionIds[baseOrigin] = delegatedId
+        else delegatedSessionIds.remove(baseOrigin)
+        Regex("\"SESSION_INDEX\":\"?(\\d+)\"?").find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }?.let {
+            sessionIndices[baseOrigin] = it
+        }
+        AppLog.event("bootstrap origin=$baseOrigin delegated=${delegatedSessionIds[baseOrigin]?.isNotBlank() == true} sessionIdx=${sessionIndices[baseOrigin] ?: "0"}")
         val gvsBindToVideoId = html.contains("html5_generate_content_po_token=true") ||
             html.contains("html5_generate_content_po_token%3Dtrue") ||
             html.contains("html5_generate_content_po_token\\u003dtrue")
@@ -4411,9 +5445,10 @@ object YouTubeRepository {
         return "$amount $unit${if (amount == "1") "" else "s"} ago"
     }
 
-    private fun post(url: String, body: JSONObject, origin: String, requestGeneration: Long? = null): JSONObject {
+    private fun post(url: String, body: JSONObject, origin: String, requestGeneration: Long? = null, userAgent: String = UA): JSONObject {
         val request = Request.Builder().url(url).header("Content-Type", "application/json").apply {
             authenticatedHeaders(origin).forEach { (key, value) -> header(key, value) }
+            header("User-Agent", userAgent)
             header("X-Youtube-Client-Name", if (origin.contains("music.")) "67" else "1")
             clientVersions[origin]?.let { header("X-Youtube-Client-Version", it) }
             visitorData[origin]?.let { header("X-Goog-Visitor-Id", it) }
@@ -4608,15 +5643,23 @@ object YouTubeRepository {
                 findObject(renderer, "dynamicTextViewModel")?.optJSONObject("dynamicTextViewModel")
                     ?.opt("text")?.let(::text)
             } else null
+            val shortOverlayTitle = if (rendererType == "shortsLockupViewModel") {
+                text(renderer.optJSONObject("overlayMetadata")?.optJSONObject("primaryText"))
+                    ?: deepText(renderer.opt("overlayMetadata"), "primaryText")
+            } else null
             val rawTitle = sequenceOf(
                 officialCardTitle,
+                shortOverlayTitle,
                 text(renderer.opt("title")),
                 text(renderer.opt("headline")),
                 columns.firstOrNull(),
+                deepText(renderer, "primaryText"),
                 deepText(renderer, "title"),
                 deepText(renderer, "headline"),
-                deepText(renderer, "primaryText"),
-                deepText(renderer, "accessibilityText"),
+                deepText(renderer, "accessibilityText")?.let { acc ->
+                    if (rendererLooksShort) acc.replace(Regex(",\\s*[\\d.,]+\\s*(?:K|M|B|mil|mi)?\\s*(?:views|visualizações).*$", RegexOption.IGNORE_CASE), "").trim()
+                    else acc
+                },
             ).filterNotNull().firstOrNull { it.isNotBlank() && !isRendererActionLabel(it) }
                 ?: if (rendererLooksShort) "Short" else return@walkFeedRenderers
             // Autoplay containers can expose their UI heading ("Up Next") as `title`
@@ -4660,13 +5703,14 @@ object YouTubeRepository {
             val rendererSubtitle = text(renderer.opt("subtitle"))
             val fullMusicArtist = if (musicRenderer) {
                 (listOf(musicArtist, linkedChannelName, shortByline, ownerText, longByline, rendererSubtitle) + columns.drop(1))
+                    .asSequence()
                     .mapNotNull { normalizedMusicArtist(it, title) }
-                    .maxByOrNull(String::length)
+                    .firstOrNull()
             } else null
             val rawSubtitle = channelSubtitle ?: fullMusicArtist ?: linkedChannelName ?: shortByline ?: ownerText ?: longByline ?: rendererSubtitle
                 ?: columns.drop(1).firstOrNull()
                 ?: deepText(renderer, "shortBylineText") ?: deepText(renderer, "ownerText") ?: deepText(renderer, "longBylineText") ?: deepText(renderer, "subtitle")
-                ?: inferChannelName(renderer, title)?.takeIf { '<' !in it && '>' !in it } ?: "Unknown channel"
+                ?: inferChannelName(renderer, title)?.takeIf { '<' !in it && '>' !in it } ?: ""
             var subtitle = (if (musicRenderer) {
                 normalizedMusicArtist(rawSubtitle, title).orEmpty().ifBlank { rawSubtitle }
             } else rawSubtitle).replace(Regex("(\\d+),(\\d+)"), "$1.$2")
@@ -4801,15 +5845,42 @@ object YouTubeRepository {
                 ?: metadataRowText.orEmpty()
             val isUpcoming = isUpcomingRenderer || metadataRowText != null ||
                 synchronized(videoDetailsCache) { videoDetailsCache[id]?.isUpcoming == true }
+            val lockupPublishedText = renderer.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                ?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
+                ?.optJSONArray("metadataRows")?.let { rows ->
+                    (0 until rows.length()).asSequence().mapNotNull { rIdx ->
+                        rows.optJSONObject(rIdx)?.optJSONArray("metadataParts")?.let { parts ->
+                            (0 until parts.length()).asSequence().mapNotNull { pIdx ->
+                                val part = parts.optJSONObject(pIdx) ?: return@mapNotNull null
+                                val a11y = part.optString("accessibilityLabel").trim()
+                                val partText = text(part.optJSONObject("text")).orEmpty().trim()
+                                when {
+                                    a11y.contains("ago", ignoreCase = true) ||
+                                        a11y.contains("streamed", ignoreCase = true) ||
+                                        a11y.contains("premiered", ignoreCase = true) -> a11y
+                                    partText.contains("ago", ignoreCase = true) ||
+                                        partText.contains("streamed", ignoreCase = true) ||
+                                        partText.contains("premiered", ignoreCase = true) -> partText
+                                    else -> null
+                                }
+                            }.firstOrNull()
+                        }
+                    }.firstOrNull()
+                }
+            val published = (text(renderer.opt("publishedTimeText"))
+                ?: deepText(renderer, "publishedTimeText")
+                ?: lockupPublishedText).orEmpty().trim()
             val item = FeedItem(id, title, subtitle, thumbnail, thumbWidth, thumbHeight, channelThumbnail, url, isPlaylist, isChannel,
                 channelUrl = resolvedChannelUrl,
                 resumePositionMs = resumePositionMs,
                 short = isShort,
                 musicVideo = musicVideoType.isNotBlank() && musicVideoType != "MUSIC_VIDEO_TYPE_ATV",
                 upcoming = isUpcoming,
+                feedbackToken = findString(renderer, "feedbackToken").orEmpty(),
                 upcomingText = upcomingEventText,
                 channelVerified = channelVerified,
-                shelfKey = shelfKey)
+                shelfKey = shelfKey,
+                published = published)
             if (!isPlaylist && !isChannel) synchronized(videoDetailsCache) {
                 val current = videoDetailsCache[id] ?: VideoDetails(title, subtitle)
                 videoDetailsCache[id] = current.copy(
@@ -5099,7 +6170,12 @@ object YouTubeRepository {
                     }
                     val artistIndexes = allRuns.indices.filter { isArtistRun(allRuns[it]) }
                     if (artistIndexes.isNotEmpty()) {
-                        allRuns.subList(artistIndexes.first(), artistIndexes.last() + 1)
+                        val firstIdx = artistIndexes.first()
+                        val bulletStop = (firstIdx..artistIndexes.last()).firstOrNull {
+                            allRuns[it].optString("text").contains("•")
+                        }
+                        val lastIdx = if (bulletStop != null) (bulletStop - 1).coerceAtLeast(firstIdx) else artistIndexes.last()
+                        allRuns.subList(firstIdx, lastIdx + 1)
                             .joinToString("") { (it.opt("text") as? String).orEmpty() }
                             .trim().takeIf { it.isNotBlank() && it != title && !it.startsWith("Go to ", true) }
                             ?.let { return it }

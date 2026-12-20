@@ -2,6 +2,34 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.0] - 2026-12-20 — Big Update
+
+### Added
+- **Community Posts Suite**:
+  - Create, edit, and delete posts (`createCommunityPost`, `updateCommunityPost`, `deleteCommunityPost`) on your own channel (`isOwnChannel`), supporting up to **10 photos** (enforced via `PickMultipleVisualMedia(10)` / `PickVisualMedia`), **Text Polls**, **Image Polls**, **Quizzes** (up to 4 options, correct answer selection, and quiz explanation), and **Scheduled Posts** (`scheduledPublishTimeSec` date & time picker).
+  - **"Share in a Community Post"** action button in `VideoScreen` that opens `CreateCommunityPostScreen` pre-filled with the video preview card (`AttachedVideoCard`).
+  - Interactive **Polls & Quizzes** rendering (`pollRenderer` & `quizRenderer`) with live voting/unvoting (`voteCommunityPoll`), vote percentages, progress bars, quiz correctness highlights, and explanation box.
+  - Like/Dislike reactions on community post cards and `CommunityPostScreen`, pull-to-refresh, `Refresh` button, and full-screen swipeable post image viewer with a top-right `X` close button.
+  - Full community post & reply comment actions (`Edit`, `Delete`, and owner `Remove` moderation).
+- **Video & Shorts Comment Moderation**:
+  - Channel owners can moderate (`Remove`) viewer comments and replies directly in `VideoCommentsSheet`, `CommentsViewContent`, and `CommentRepliesSheet` (`allowModeration = isOwnVideo`).
+- **Channel Screen Overhaul**:
+  - Continuous pagination across `Videos`, `Shorts`, `Live`, and `Posts` tabs with `PullToRefreshBox`, tab-bar `LinearProgressIndicator`, and `"End of list"` footer.
+  - 3-column (5 on tablet) 9:16 `Shorts` grid opening `ShelfShortsPlayer` with Home-aligned back button.
+  - Video cards (`FeedRow` and `ChannelTabletItem`) show channel name (`bodyMedium`, `onSurface`, with verified badge propagated from the channel header including `CHECK_CIRCLE_FILLED`) and published date below.
+- **History & Account Controls**:
+  - `X` remove button on Watch History items (`removeWatchHistoryItem`) and on every saved search history entry (YouTube & YT Music, including `myactivity.google.com` fallback).
+  - Signed-out locks on Like, Dislike, Subscribe, Save, and Own Account actions.
+- **Default Theme & System Bars**:
+  - Set **OLED Black** (`ThemeMode.OLED`) as the default theme.
+  - Added JUnit regression tests (`HlsHeroSessionTest`) for `HlsHeroSession.findStartSegment()`.
+
+### Fixed
+- **Original Feed Metadata**: Removed background `/youtubei/v1/player` and `/next` metadata overwriting (`originalMetadataItems`) for YouTube and YT Music feeds so video titles and artist names stay faithful to the original feed metadata without shifting after load (fixing issues such as `Tom Kenny as "Pat, the Hammer"` and post-scroll channel name loss).
+- **HLS Seek / History Resume Boundary**: Fixed `HlsHeroSession.findStartSegment()` returning total duration (e.g. `12s` instead of `8s`) when targeting the end of the last segment, handling empty/mismatched/single-segment playlist boundaries.
+- **System Bars & Light Mode**: Fixed `navigationBarColor` (`scheme.surfaceContainer.toArgb()`, `isNavigationBarContrastEnforced = false`, `isAppearanceLightNavigationBars = !dark`) and Light mode `surface`/`statusBarColor` matching `background` (`isAppearanceLightStatusBars = !dark`).
+- **Community & Search Fixes**: Fixed `0 likes` displaying as `1 like`, prevented linked video thumbnails from duplicating as post photos, fixed `findChannelTabContinuation` pagination, and fixed `removeSearchHistoryEntry` / `clearAccountSearchHistory` server-side deletion.
+
 ## [8.12] - 2026-12-13
 
 ### Fixed

@@ -69,8 +69,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets as ComposeWindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -958,6 +960,8 @@ private fun MaterialYtRoot(activity: MainActivity, onPlayer: (ExoPlayer) -> Unit
     remember {
         PlaybackPreferences.prioritizeQualityOverCodec = prefs.getBoolean("prioritize_quality_over_codec", false)
         PlaybackPreferences.showSabrBackoffDuringBuffering = prefs.getBoolean("show_sabr_backoff_during_buffering", false)
+        PlaybackPreferences.shortsPreBuffer = prefs.getBoolean("shorts_pre_buffer", true)
+        PlaybackPreferences.shortsEarlierList = prefs.getBoolean("shorts_earlier_list", true)
         PlaybackPreferences.vodTransport = vodTransport
         PlaybackPreferences.separateLiveTransport = prefs.getBoolean("separate_live_transport", false)
         PlaybackPreferences.liveTransport = runCatching { VodTransport.valueOf(prefs.getString("live_transport", "SABR")!!) }.getOrDefault(VodTransport.SABR)
@@ -1000,6 +1004,8 @@ private fun MaterialYtRoot(activity: MainActivity, onPlayer: (ExoPlayer) -> Unit
     }
 }
 
+private val LocalOpenChannel = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 @Composable
 private fun AppScaffold(
     activity: MainActivity, theme: ThemeMode, color: AppColor, codec: CodecChoice, audioCodec: AudioCodecChoice, quality: QualityChoice, videoDecoderMode: DecoderMode, audioDecoderMode: DecoderMode, vodTransport: VodTransport,
@@ -1010,6 +1016,7 @@ private fun AppScaffold(
     var tab by remember { mutableIntStateOf(0) }
     var reopenMusicPlayer by remember { mutableIntStateOf(0) }
     var authenticated by remember { mutableStateOf(YouTubeRepository.signedIn()) }
+    var accountEpoch by remember { mutableIntStateOf(0) }
     var expiredSessionWarning by remember { mutableStateOf(false) }
     var playerMode by remember { mutableStateOf(false) }
     var activeVideoUrl by remember { mutableStateOf<String?>(null) }
@@ -1036,9 +1043,11 @@ private fun AppScaffold(
         if (authenticated) add("Subs" to Icons.Default.Subscriptions)
         add("Account" to Icons.Default.AccountCircle)
     }
-    LaunchedEffect(Unit) {
-        if (authenticated) {
-            expiredSessionWarning = withContext(Dispatchers.IO) { YouTubeRepository.accountSessionExpired() }
+    LaunchedEffect(authenticated, accountEpoch) {
+        expiredSessionWarning = if (authenticated) {
+            withContext(Dispatchers.IO) { YouTubeRepository.accountSessionExpired() }
+        } else {
+            false
         }
     }
     LaunchedEffect(activity.incomingYouTubeUrl) {
@@ -1106,18 +1115,28 @@ private fun AppScaffold(
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val content: @Composable (PaddingValues) -> Unit = { padding ->
         val effectivePadding = if (activity.isFullscreen) PaddingValues(0.dp) else padding
+        CompositionLocalProvider(LocalOpenChannel provides { chUrl ->
+            activeChannelUrl = chUrl
+            activeVideoUrl = null
+            activePlaylistUrl = null
+            playerMode = false
+        }) {
         Box(Modifier.padding(effectivePadding).fillMaxSize()) {
             when (tabs.getOrNull(tab)?.first) {
-                "Home" -> HomeScreen(activity, codec, audioCodec, quality, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist) { tab = tabs.indexOfFirst { it.first == "Account" } }
-                "Shorts" -> ShortsScreen(activity, codec, audioCodec, quality, onPlayer, { videoUrl ->
+                "Home" -> key(accountEpoch) { HomeScreen(activity, codec, audioCodec, quality, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist) { tab = tabs.indexOfFirst { it.first == "Account" } } }
+                "Shorts" -> key(accountEpoch) { ShortsScreen(activity, codec, audioCodec, quality, onPlayer, { videoUrl ->
                     activePlaylistItems = emptyList()
                     activePlaylistIndex = -1
                     activeVideoUrl = videoUrl
                     playerMode = true
-                }) { playerMode = it }
-                "Subs" -> SubscriptionsScreen(activity, codec, audioCodec, quality, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist)
-                "YT Music" -> MusicScreen(activity, audioCodec, reopenMusicPlayer) { playerMode = it }
-                else -> AccountScreen(activity, theme, color, codec, audioCodec, quality, videoDecoderMode, audioDecoderMode, vodTransport, onTheme, onColor, onCodec, onAudioCodec, onQuality, onVideoDecoderMode, onAudioDecoderMode, onVodTransport, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist) { authenticated = it; tab = tabs.indexOfFirst { entry -> entry.first == "Account" } }
+                }) { playerMode = it } }
+                "Subs" -> key(accountEpoch) { SubscriptionsScreen(activity, codec, audioCodec, quality, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist) }
+                "YT Music" -> key(accountEpoch) { MusicScreen(activity, audioCodec, reopenMusicPlayer) { playerMode = it } }
+                else -> AccountScreen(activity, theme, color, codec, audioCodec, quality, videoDecoderMode, audioDecoderMode, vodTransport, onTheme, onColor, onCodec, onAudioCodec, onQuality, onVideoDecoderMode, onAudioDecoderMode, onVodTransport, onPlayer, { playerMode = it }, onOpenVideoWithPlaylist) {
+                    authenticated = it
+                    accountEpoch++
+                    tab = tabs.indexOfFirst { entry -> entry.first == "Account" }.coerceAtLeast(0)
+                }
             }
             activeVideoUrl?.let { videoUrl ->
                 VideoScreen(activity, videoUrl, codec, audioCodec, quality, onPlayer,
@@ -1160,6 +1179,7 @@ private fun AppScaffold(
                     if (activeVideoUrl != null) playerMode = true
                 }
             }
+        }
         }
     }
     Box(Modifier.fillMaxSize().background(ComposeColor.Black)) {
@@ -1449,6 +1469,7 @@ private fun HomeScreen(activity: MainActivity, codec: CodecChoice, audioCodec: A
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    var pullingRefresh by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var homeFeed by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var feed by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
@@ -1641,13 +1662,29 @@ private fun HomeScreen(activity: MainActivity, codec: CodecChoice, audioCodec: A
             }) { Icon(Icons.Default.Close, "Clear search results") }
             IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search YouTube") }
             if (YouTubeRepository.signedIn()) {
-                IconButton(onClick = { notificationsOpen = true }) {
-                    BadgedBox(badge = {
-                        if (unseenNotifications > 0) {
-                            Badge { Text(if (unseenNotifications > 99) "99+" else unseenNotifications.toString()) }
+                Box(
+                    modifier = Modifier.size(48.dp).clip(CircleShape).clickable { notificationsOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.Notifications, "Notifications")
+                    if (unseenNotifications > 0) {
+                        val badgeLabel = if (unseenNotifications > 99) "99+" else unseenNotifications.toString()
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                                .background(MaterialTheme.colorScheme.error, CircleShape)
+                                .padding(horizontal = if (badgeLabel.length > 1) 4.dp else 0.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = MaterialTheme.colorScheme.onError,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
                         }
-                    }) {
-                        Icon(Icons.Default.Notifications, "Notifications")
                     }
                 }
             }
@@ -1656,10 +1693,10 @@ private fun HomeScreen(activity: MainActivity, codec: CodecChoice, audioCodec: A
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
         @OptIn(ExperimentalMaterial3Api::class)
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-            isRefreshing = loading && feed.isNotEmpty(),
+            isRefreshing = pullingRefresh,
             onRefresh = {
                 scope.launch {
-                    loading = true; error = null
+                    pullingRefresh = true; loading = true; error = null
                     val gen = ++homeGeneration
                     val targetQuery = query
                     val fetcher = { if (targetQuery.isBlank()) YouTubeRepository.home() else YouTubeRepository.search(targetQuery) }
@@ -1668,11 +1705,13 @@ private fun HomeScreen(activity: MainActivity, codec: CodecChoice, audioCodec: A
                             if (targetQuery.isBlank()) homeFeed = raw
                             feed = raw
                             loading = false
+                            pullingRefresh = false
                             enrichHomeFeed(raw, targetQuery, gen)
                         }
                         .onFailure {
                             if (!it.isExpectedCancellation()) error = it.message
                             loading = false
+                            pullingRefresh = false
                         }
                 }
             },
@@ -4412,7 +4451,7 @@ private fun descriptionLinks(text: String, explicit: List<DescriptionLinkTarget>
     val links = explicit.filter { it.start >= 0 && it.end > it.start && it.end <= text.length }.toMutableList()
     fun overlaps(start: Int, end: Int) = links.any { start < it.end && end > it.start }
 
-    Regex("(?i)(?:https?://|www\\.)[^\\s<>]+|(?<![A-Za-z0-9_])/\\s?@[A-Za-z0-9._-]+|(?<![@A-Za-z0-9._-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?\\.)+[A-Za-z]{2,}(?:/[^\\s<>]*)?")
+    Regex("(?i)(?:https?://|www\\.)[^\\s<>]+|(?<![\\p{L}\\p{N}_])/\\s?@[\\p{L}\\p{N}._-]+|(?<![@\\p{L}\\p{N}._-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?\\.)+[A-Za-z]{2,}(?:/[^\\s<>]*)?")
         .findAll(text).forEach { match ->
             if (overlaps(match.range.first, match.range.last + 1)) return@forEach
             val visible = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']')
@@ -4443,12 +4482,24 @@ private fun descriptionLinks(text: String, explicit: List<DescriptionLinkTarget>
 @Composable
 private fun InteractiveDescription(text: String, explicitLinks: List<DescriptionLinkTarget>, onSeek: (Long) -> Unit, onOpenUrl: (String) -> Unit) {
     val linkColor = MaterialTheme.colorScheme.primary
+    val openChannel = LocalOpenChannel.current
     val annotated = remember(text, explicitLinks, linkColor) {
         buildAnnotatedString {
             append(text)
-            descriptionLinks(text, explicitLinks).forEach { link ->
+            val baseLinks = descriptionLinks(text, explicitLinks)
+            baseLinks.forEach { link ->
                 addStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline), link.start, link.end)
                 addStringAnnotation("descriptionLink", link.target, link.start, link.end)
+            }
+            val mentionRegex = Regex("(?<![\\p{L}\\p{N}._-])@([\\p{L}\\p{N}._-]+)")
+            for (m in mentionRegex.findAll(text)) {
+                val start = m.range.first
+                val end = m.range.last + 1
+                if (baseLinks.any { it.start < end && it.end > start }) continue
+                val handle = m.groupValues[1].trimEnd('.')
+                val mentionEnd = start + 1 + handle.length
+                addStyle(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium), start, mentionEnd)
+                addStringAnnotation("descriptionMention", "https://www.youtube.com/@$handle", start, mentionEnd)
             }
         }
     }
@@ -4457,6 +4508,10 @@ private fun InteractiveDescription(text: String, explicitLinks: List<Description
         text = annotated,
         style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
         onClick = { offset ->
+            annotated.getStringAnnotations("descriptionMention", offset, offset).firstOrNull()?.item?.let { chUrl ->
+                if (openChannel != null) openChannel(chUrl) else onOpenUrl(chUrl)
+                return@ClickableText
+            }
             annotated.getStringAnnotations("descriptionLink", offset, offset).firstOrNull()?.item?.let { target ->
                 target.removePrefix("seek:").toLongOrNull()?.let(onSeek) ?: onOpenUrl(target)
             }
@@ -4645,6 +4700,7 @@ private fun FeedRow(
     onRemoveItem: (() -> Unit)? = null,
     onPostUpdated: ((CommunityPost) -> Unit)? = null,
     onOpenVideo: ((FeedItem) -> Unit)? = null,
+    showChannelInfo: Boolean = true,
     click: () -> Unit,
 ) {
     var dismissedLocally by remember(item.id) { mutableStateOf(false) }
@@ -4762,7 +4818,7 @@ private fun FeedRow(
         ChannelRow(item, click)
         return
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp).clickable(onClick = click)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = if (showChannelInfo) 18.dp else 10.dp).clickable(onClick = click)) {
         Box {
             VideoThumbImage(item, Modifier.fillMaxWidth().aspectRatio(item.thumbnailWidth.toFloat() / item.thumbnailHeight.coerceAtLeast(1)).background(MaterialTheme.colorScheme.surfaceVariant))
             if (item.upcoming) {
@@ -4780,23 +4836,26 @@ private fun FeedRow(
                 }
             }
         }
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.Top) {
-            val avatarModifier = Modifier.size(38.dp).clip(CircleShape).then(
-                if (onChannelClick != null) Modifier.clickable(onClick = onChannelClick) else Modifier
-            )
-            if (item.channelThumbnail.isNotBlank()) AsyncImage(item.channelThumbnail, "Open channel", avatarModifier, contentScale = ContentScale.Crop)
-            else Surface(avatarModifier, CircleShape, color = MaterialTheme.colorScheme.primaryContainer) { Icon(Icons.Default.Person, null, Modifier.padding(8.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = if (showChannelInfo) 12.dp else 8.dp), verticalAlignment = Alignment.Top) {
+            if (showChannelInfo) {
+                val avatarModifier = Modifier.size(38.dp).clip(CircleShape).then(
+                    if (onChannelClick != null) Modifier.clickable(onClick = onChannelClick) else Modifier
+                )
+                if (item.channelThumbnail.isNotBlank()) AsyncImage(item.channelThumbnail, "Open channel", avatarModifier, contentScale = ContentScale.Crop)
+                else Surface(avatarModifier, CircleShape, color = MaterialTheme.colorScheme.primaryContainer) { Icon(Icons.Default.Person, null, Modifier.padding(8.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+            }
+            Column(Modifier.padding(start = if (showChannelInfo) 12.dp else 0.dp).weight(1f)) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val metaTail = listOf(item.viewCountText, item.published, item.statusLabel)
                     .filter { it.isNotBlank() }
                     .joinToString(" • ")
-                if (item.subtitle.isNotBlank() || metaTail.isNotBlank()) {
+                val visibleSubtitle = if (showChannelInfo) item.subtitle else ""
+                if (visibleSubtitle.isNotBlank() || metaTail.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (item.subtitle.isNotBlank()) {
+                        if (visibleSubtitle.isNotBlank()) {
                             VerifiedChannelName(
-                                item.subtitle,
+                                visibleSubtitle,
                                 item.channelVerified,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -4805,7 +4864,7 @@ private fun FeedRow(
                         }
                         if (metaTail.isNotBlank()) {
                             Text(
-                                text = if (item.subtitle.isNotBlank()) " • $metaTail" else metaTail,
+                                text = if (visibleSubtitle.isNotBlank()) " • $metaTail" else metaTail,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -5217,8 +5276,15 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
     }
     LaunchedEffect(url) { runCatching { withContext(Dispatchers.IO) { YouTubeRepository.channelPage(url, "home") } }
         .onSuccess {
-            if (it.availableTabs.isNotEmpty()) {
-                channelTabs = it.availableTabs
+            val own = if (it.id.isNotBlank() && YouTubeRepository.signedIn()) {
+                runCatching { withContext(Dispatchers.IO) { YouTubeRepository.isSignedInChannel(it.id) } }.getOrDefault(false)
+            } else false
+            isOwnChannel = own
+            val baseTabs = it.availableTabs.ifEmpty { listOf("videos" to "Videos") }
+            channelTabs = if (own && baseTabs.none { (k, _) -> k == "posts" }) {
+                baseTabs + ("posts" to "Posts")
+            } else {
+                baseTabs
             }
             val initialTab = if (it.availableTabs.any { (k, _) -> k == "home" } || it.homeSections.isNotEmpty()) "home"
             else it.availableTabs.firstOrNull()?.first ?: "videos"
@@ -5227,34 +5293,14 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                 channelContinuation = it.continuation
                 loadingTab = false
             }
-            selectedTab = initialTab
             channel = it
-            if (it.id.isNotBlank() && YouTubeRepository.signedIn()) {
-                isOwnChannel = runCatching { withContext(Dispatchers.IO) { YouTubeRepository.isSignedInChannel(it.id) } }.getOrDefault(false)
-                if (!isOwnChannel) runCatching {
+            selectedTab = initialTab
+            if (!own && it.id.isNotBlank() && YouTubeRepository.signedIn()) {
+                runCatching {
                     withContext(Dispatchers.IO) { YouTubeRepository.channelSubscriptionState(it.id) }
                 }.onSuccess { state -> subscribed = state }
             }
         }.onFailure { if (it !is kotlinx.coroutines.CancellationException) error = it.message; loadingTab = false } }
-    LaunchedEffect(isOwnChannel, selectedTab, channel?.id) {
-        val tab = selectedTab ?: return@LaunchedEffect
-        val chData = channel ?: return@LaunchedEffect
-        if (!isOwnChannel || (tab != "videos" && tab != "shorts") || chData.id.isBlank()) return@LaunchedEffect
-        val creator = runCatching {
-            withContext(Dispatchers.IO) { YouTubeRepository.creatorVideos(chData.id, chData.name, chData.avatar, shorts = tab == "shorts") }
-        }.getOrDefault(emptyList())
-        if (creator.isNotEmpty() && selectedTab == tab) {
-            val byId = creator.associateBy { it.id }
-            val mergedPublic = channelItems.map { item ->
-                val c = byId[item.id]
-                if (c != null && c.statusLabel.isNotBlank()) item.copy(statusLabel = c.statusLabel, unavailable = c.unavailable)
-                else item
-            }
-            val existingIds = mergedPublic.mapTo(mutableSetOf()) { it.id }
-            val privateOnly = creator.filter { it.id !in existingIds }
-            channelItems = privateOnly + mergedPublic
-        }
-    }
     LaunchedEffect(selectedTab, postsRefreshKey) {
         val tab = selectedTab ?: return@LaunchedEffect
         if (tab == "home" && postsRefreshKey == 0 && channel != null) return@LaunchedEffect
@@ -5273,33 +5319,30 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
         } else {
             if (postsRefreshKey == 0) channelItems = emptyList()
             channelContinuation = null
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val page = YouTubeRepository.channelPage(url, tab)
-                    if (isOwnChannel && (tab == "videos" || tab == "shorts") && page.id.isNotBlank()) {
-                        val creator = YouTubeRepository.creatorVideos(page.id, page.name, page.avatar, shorts = tab == "shorts")
-                        if (creator.isNotEmpty()) {
-                            val byId = creator.associateBy { it.id }
-                            val mergedPublic = page.items.map { item ->
-                                val c = byId[item.id]
-                                if (c != null && c.statusLabel.isNotBlank()) item.copy(statusLabel = c.statusLabel, unavailable = c.unavailable)
-                                else item
-                            }
-                            val existingIds = mergedPublic.mapTo(mutableSetOf()) { it.id }
-                            val privateOnly = creator.filter { it.id !in existingIds }
-                            page.copy(items = privateOnly + mergedPublic)
-                        } else page
-                    } else page
-                }
-            }
-                .onSuccess { page ->
+            val currentChannel = channel
+            if (isOwnChannel && (tab == "videos" || tab == "shorts") && currentChannel != null && currentChannel.id.isNotBlank()) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        YouTubeRepository.creatorVideos(currentChannel.id, currentChannel.name, currentChannel.avatar, shorts = tab == "shorts")
+                            .ifEmpty { YouTubeRepository.channelPage(url, tab).items }
+                    }
+                }.onSuccess { items ->
+                    channelItems = items
+                    channelContinuation = null
+                    loadingTab = false
+                    refreshing = false
+                }.onFailure { if (!it.isExpectedCancellation()) error = it.message }
+            } else {
+                runCatching {
+                    withContext(Dispatchers.IO) { YouTubeRepository.channelPage(url, tab) }
+                }.onSuccess { page ->
                     channel = page
                     channelItems = page.items
                     channelContinuation = page.continuation
                     loadingTab = false
                     refreshing = false
-                }
-                .onFailure { if (!it.isExpectedCancellation()) error = it.message }
+                }.onFailure { if (!it.isExpectedCancellation()) error = it.message }
+            }
         }
         loadingTab = false
         refreshing = false
@@ -5472,9 +5515,9 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                         Spacer(Modifier.width(20.dp))
                         if (!isOwnChannel) subscriptionButton()
                     } else Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         data.avatar.takeIf(String::isNotBlank)?.let { AsyncImage(it, null, Modifier.size(88.dp).clip(CircleShape), contentScale = ContentScale.Crop) }
                         VerifiedChannelName(
@@ -5505,7 +5548,7 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
             }
             item {
                 if (channelTabs.isNotEmpty()) {
-                    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(channelTabs.size) { tIdx ->
                             val (key, label) = channelTabs[tIdx]
                             FilterChip(selectedTab == key, { selectedTab = key }, { Text(label) })
@@ -5523,10 +5566,10 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                 }
                 items(sections.size) { sIdx ->
                     val section = sections[sIdx]
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Text(
                             section.title,
-                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         )
@@ -5564,9 +5607,9 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                                         VideoThumbImage(item, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
                                         Spacer(Modifier.height(6.dp))
                                         Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                                        if (item.published.isNotBlank() || item.viewCountText.isNotBlank()) {
+                                        if (item.published.isNotBlank() || item.viewCountText.isNotBlank() || item.statusLabel.isNotBlank()) {
                                             Text(
-                                                listOf(item.viewCountText, item.published).filter(String::isNotBlank).joinToString(" • "),
+                                                listOf(item.viewCountText, item.published, item.statusLabel).filter(String::isNotBlank).joinToString(" • "),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.bodySmall,
@@ -5762,7 +5805,7 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                         } }
                         if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                     }
-                } else items(channelItems) { item -> FeedRow(item) {
+                } else items(channelItems) { item -> FeedRow(item, showChannelInfo = false) {
                     when {
                         item.channel -> nestedChannel = item.url
                         item.playlist -> selectedPlaylist = item.url
@@ -5823,6 +5866,7 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
             title = { Text("Edit post") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MentionSuggestionsBar(editDraft, onTextChange = { editDraft = it })
                     AutoScrollOutlinedTextField(
                         value = editDraft,
                         onValueChange = { editDraft = it },
@@ -6168,6 +6212,7 @@ private fun CreateCommunityPostScreen(
                         )
                     }
                 }
+                MentionSuggestionsBar(postText, onTextChange = { postText = it })
                 AutoScrollOutlinedTextField(
                     value = postText,
                     onValueChange = { postText = it },
@@ -6778,6 +6823,8 @@ private fun CommunityPostScreen(post: CommunityPost, channelName: String, channe
         }
         if (YouTubeRepository.signedIn()) {
             Surface(tonalElevation = 3.dp) {
+                Column(Modifier.fillMaxWidth()) {
+                MentionSuggestionsBar(draft, onTextChange = { draft = it }, Modifier.padding(horizontal = 10.dp))
                 Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AutoScrollOutlinedTextField(
                         value = draft,
@@ -6793,6 +6840,7 @@ private fun CommunityPostScreen(post: CommunityPost, channelName: String, channe
                         onClick = { submitComment() },
                         enabled = draft.isNotBlank() && !posting && thread?.createCommentParams != null,
                     ) { if (posting) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Send, "Publish comment") }
+                }
                 }
             }
         }
@@ -6811,7 +6859,12 @@ private fun CommunityCommentNode(postId: String, comment: CommunityComment, isOw
                 CommunityCommentActions(postId, comment, isOwnPost = isOwnPost, onChanged = onChanged)
             }
             ExpandableCommentText(comment.text)
-            if (comment.published.isNotBlank()) Text(comment.published, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (comment.published.isNotBlank() || comment.creatorHeart) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (comment.published.isNotBlank()) Text(comment.published, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (comment.creatorHeart) CreatorHeartBadge(comment.creatorHeartAvatar)
+                }
+            }
             if (comment.replyCount > 0 || comment.repliesContinuation != null || comment.createReplyParams != null) {
                 TextButton(onClick = { showReplies = true }) {
                     Text(if (comment.replyCount > 0) "View ${comment.replyCount} replies" else "View replies")
@@ -6901,8 +6954,13 @@ private fun CommunityRepliesSheet(postId: String, parent: CommunityComment, isOw
         }
     }
 
+    val outerOpenChannel = LocalOpenChannel.current
+    val replyFocus = remember(parent.id) { FocusRequester() }
     LaunchedEffect(parent.id) { continuation?.let { loadMore(it) } }
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalOpenChannel provides outerOpenChannel?.let { open ->
+            { chUrl -> onDismiss(); open(chUrl) }
+        }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close replies") }
             Text("Replies", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -6911,11 +6969,12 @@ private fun CommunityRepliesSheet(postId: String, parent: CommunityComment, isOw
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         HorizontalDivider()
         if (YouTubeRepository.signedIn()) {
+            MentionSuggestionsBar(draft, onTextChange = { draft = it }, Modifier.padding(horizontal = 16.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 AutoScrollOutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it; error = null },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(replyFocus),
                     placeholder = { Text(if (replyParams == null) "Replying is unavailable" else "Add a reply") },
                     enabled = replyParams != null && !posting,
                     maxLines = 4,
@@ -6973,7 +7032,17 @@ private fun CommunityRepliesSheet(postId: String, parent: CommunityComment, isOw
                 HorizontalDivider()
             }
             items(replies, key = { it.id }) { reply ->
-                CommunityReplyRow(postId, reply, isOwnPost = isOwnPost) { changed ->
+                CommunityReplyRow(
+                    postId = postId,
+                    comment = reply,
+                    isOwnPost = isOwnPost,
+                    onReply = if (replyParams != null && YouTubeRepository.signedIn()) {
+                        { handle ->
+                            draft = "@${handle.trim().removePrefix("@")} "
+                            scope.launch { runCatching { replyFocus.requestFocus() } }
+                        }
+                    } else null,
+                ) { changed ->
                     replies = if (changed == null) replies.filterNot { it.id == reply.id }
                     else replies.map { if (it.id == reply.id) changed else it }
                     sessionReplies = if (changed == null) sessionReplies.filterNot { it.comment.id == reply.id }
@@ -6991,11 +7060,12 @@ private fun CommunityRepliesSheet(postId: String, parent: CommunityComment, isOw
                 }
             }
         }
+        }
     }
 }
 
 @Composable
-private fun CommunityReplyRow(postId: String, comment: CommunityComment, isOwnPost: Boolean = false, onChanged: (CommunityComment?) -> Unit) {
+private fun CommunityReplyRow(postId: String, comment: CommunityComment, isOwnPost: Boolean = false, onReply: ((String) -> Unit)? = null, onChanged: (CommunityComment?) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (comment.avatar.isNotBlank()) AsyncImage(comment.avatar, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
         else Icon(Icons.Default.Person, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -7005,7 +7075,18 @@ private fun CommunityReplyRow(postId: String, comment: CommunityComment, isOwnPo
                 CommunityCommentActions(postId, comment, isOwnPost = isOwnPost, onChanged = onChanged)
             }
             ExpandableCommentText(comment.text)
-            if (comment.published.isNotBlank()) Text(comment.published, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (comment.published.isNotBlank() || comment.creatorHeart || (onReply != null && !comment.id.startsWith("local-"))) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (comment.published.isNotBlank()) Text(comment.published, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (comment.creatorHeart) CreatorHeartBadge(comment.creatorHeartAvatar)
+                    if (onReply != null && !comment.id.startsWith("local-")) {
+                        TextButton(
+                            onClick = { onReply(comment.author) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { Text("Reply", style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+            }
         }
     }
 }
@@ -7013,12 +7094,18 @@ private fun CommunityReplyRow(postId: String, comment: CommunityComment, isOwnPo
 @Composable
 private fun CommunityCommentActions(postId: String, comment: CommunityComment, isOwnPost: Boolean = false, onChanged: (CommunityComment?) -> Unit) {
     val canDeleteAsPostOwner = isOwnPost && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
+    val canModRemove = !comment.isOwn && !canDeleteAsPostOwner && !comment.moderateRemoveAction.isNullOrBlank() && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
+    val canHideUser = !comment.isOwn && !comment.hideUserAction.isNullOrBlank() && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
     val canReport = !comment.isOwn && !comment.reportParams.isNullOrBlank() && YouTubeRepository.signedIn()
-    if (!comment.isOwn && !canDeleteAsPostOwner && !canReport) return
+    val canToggleHeart = YouTubeRepository.signedIn() && !comment.id.startsWith("local-") &&
+        (if (comment.creatorHeart) !comment.unheartAction.isNullOrBlank() else !comment.heartAction.isNullOrBlank())
+    if (!comment.isOwn && !canDeleteAsPostOwner && !canModRemove && !canHideUser && !canReport && !canToggleHeart) return
     val syncing = comment.id.startsWith("local-")
     var menu by remember(comment.id) { mutableStateOf(false) }
     var editing by remember(comment.id) { mutableStateOf(false) }
     var confirmingDelete by remember(comment.id) { mutableStateOf(false) }
+    var confirmingModRemove by remember(comment.id) { mutableStateOf(false) }
+    var confirmingHideUser by remember(comment.id) { mutableStateOf(false) }
     var reporting by remember(comment.id) { mutableStateOf(false) }
     var editText by remember(comment.id, comment.text) { mutableStateOf(comment.text) }
     var working by remember(comment.id) { mutableStateOf(false) }
@@ -7037,6 +7124,26 @@ private fun CommunityCommentActions(postId: String, comment: CommunityComment, i
                 onClick = {},
                 enabled = false,
             )
+            if (canToggleHeart) DropdownMenuItem(
+                text = { Text(if (comment.creatorHeart) "Remove heart" else "Heart comment") },
+                leadingIcon = { Icon(if (comment.creatorHeart) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (comment.creatorHeart) ComposeColor(0xFFFF0033) else LocalContentColor.current) },
+                onClick = {
+                    menu = false
+                    working = true
+                    error = null
+                    val targetHeart = !comment.creatorHeart
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                YouTubeRepository.toggleCreatorHeart(targetHeart, comment.heartAction, comment.unheartAction)
+                            }
+                        }.onSuccess { nextHeart ->
+                            onChanged(comment.copy(creatorHeart = nextHeart))
+                        }.onFailure { error = it.message ?: "Failed to update heart" }
+                        working = false
+                    }
+                },
+            )
             if (comment.updateParams != null) DropdownMenuItem(
                 text = { Text("Edit") },
                 leadingIcon = { Icon(Icons.Default.Edit, null) },
@@ -7047,6 +7154,16 @@ private fun CommunityCommentActions(postId: String, comment: CommunityComment, i
                 leadingIcon = { Icon(Icons.Default.Delete, null) },
                 onClick = { menu = false; error = null; confirmingDelete = true },
             )
+            if (canModRemove) DropdownMenuItem(
+                text = { Text("Remove") },
+                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                onClick = { menu = false; error = null; confirmingModRemove = true },
+            )
+            if (canHideUser) DropdownMenuItem(
+                text = { Text("Hide user from channel") },
+                leadingIcon = { Icon(Icons.Default.Block, null) },
+                onClick = { menu = false; error = null; confirmingHideUser = true },
+            )
             if (canReport) DropdownMenuItem(
                 text = { Text("Report") },
                 leadingIcon = { Icon(Icons.Default.Flag, null) },
@@ -7054,6 +7171,50 @@ private fun CommunityCommentActions(postId: String, comment: CommunityComment, i
             )
         }
     }
+
+    if (confirmingModRemove) AlertDialog(
+        onDismissRequest = { if (!working) confirmingModRemove = false },
+        title = { Text("Hold for review") },
+        text = { Column {
+            Text("This comment will be held for review in YouTube Studio.")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        } },
+        dismissButton = { TextButton(onClick = { confirmingModRemove = false }, enabled = !working) { Text("Cancel") } },
+        confirmButton = { Button(onClick = {
+            val action = comment.moderateRemoveAction ?: return@Button
+            working = true
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { YouTubeRepository.performCommentModerationAction(action) } }
+                    .onSuccess { confirmingModRemove = false; onChanged(null) }
+                    .onFailure { error = it.message ?: "Could not remove comment" }
+                working = false
+            }
+        }, enabled = !working) {
+            if (working) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Remove")
+        } },
+    )
+
+    if (confirmingHideUser) AlertDialog(
+        onDismissRequest = { if (!working) confirmingHideUser = false },
+        title = { Text("Hide user") },
+        text = { Column {
+            Text("Hide this comment and all future comments from this user on the channel?")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        } },
+        dismissButton = { TextButton(onClick = { confirmingHideUser = false }, enabled = !working) { Text("Cancel") } },
+        confirmButton = { Button(onClick = {
+            val action = comment.hideUserAction ?: return@Button
+            working = true
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { YouTubeRepository.performCommentModerationAction(action) } }
+                    .onSuccess { confirmingHideUser = false; onChanged(null) }
+                    .onFailure { error = it.message ?: "Could not hide user" }
+                working = false
+            }
+        }, enabled = !working) {
+            if (working) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Hide user")
+        } },
+    )
 
     if (editing) AlertDialog(
         onDismissRequest = { if (!working) editing = false },
@@ -7113,11 +7274,30 @@ private fun ShelfShortsPlayer(
         initialPage = initialIndex.coerceIn(0, shorts.lastIndex.coerceAtLeast(0)),
         pageCount = { shorts.size },
     )
-    VerticalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+    val preBuffer = PlaybackPreferences.shortsPreBuffer
+    val shortsTransport = PlaybackPreferences.vodTransport
+    LaunchedEffect(pager.currentPage, shorts.size, preBuffer, shortsTransport) {
+        if (!preBuffer || shorts.isEmpty()) return@LaunchedEffect
+        val start = (pager.currentPage + 2).coerceAtMost(shorts.size)
+        val end = (pager.currentPage + 10).coerceAtMost(shorts.lastIndex)
+        if (start > end) return@LaunchedEffect
+        delay(1_500)
+        for (idx in start..end) {
+            val upcomingId = shorts[idx].id
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (shortsTransport == VodTransport.SABR) YouTubeRepository.sabrPlaybackInfo(upcomingId)
+                    else YouTubeRepository.visionOsVodPlayback(upcomingId)
+                }
+            }
+        }
+    }
+    VerticalPager(state = pager, beyondViewportPageCount = if (preBuffer) 1 else 0, modifier = Modifier.fillMaxSize()) { page ->
         ShortPlayer(
             activity = activity,
             item = shorts[page],
             active = page == pager.currentPage,
+            preload = preBuffer && page == pager.currentPage + 1,
             codec = codec,
             audioCodec = audioCodec,
             quality = quality,
@@ -7153,10 +7333,11 @@ private fun ShortsScreen(activity: MainActivity, codec: CodecChoice, audioCodec:
     val pager = rememberPagerState(pageCount = { shorts.size })
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage to shorts.size }.collect { (page, _) ->
-            if (page < shorts.lastIndex - 5 || loadingMore) return@collect
+            val lookahead = if (PlaybackPreferences.shortsEarlierList) 15 else 1
+            if (page < shorts.lastIndex - lookahead || loadingMore) return@collect
             loadingMore = true
             var attempts = 0
-            while (pager.currentPage >= shorts.lastIndex - 5 && attempts < 4) {
+            while (pager.currentPage >= shorts.lastIndex - lookahead && attempts < 4) {
                 val before = shorts.size
                 val more = runCatching { withContext(Dispatchers.IO) { YouTubeRepository.shortsContinuation() } }
                     .onFailure { AppLog.failure("shorts UI continuation", it) }
@@ -7176,24 +7357,26 @@ private fun ShortsScreen(activity: MainActivity, codec: CodecChoice, audioCodec:
             loadingMore = false
         }
     }
-    VerticalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-        ShortPlayer(activity, shorts[page], page == pager.currentPage, codec, audioCodec, quality, onPlayer,
+    val preBuffer = PlaybackPreferences.shortsPreBuffer
+    VerticalPager(state = pager, beyondViewportPageCount = if (preBuffer) 2 else 1, modifier = Modifier.fillMaxSize()) { page ->
+        ShortPlayer(activity, shorts[page], page == pager.currentPage, preload = (preBuffer && page == pager.currentPage + 1) || page == pager.currentPage - 1, codec = codec, audioCodec = audioCodec, quality = quality, onPlayer = onPlayer,
             waitingForNext = loadingMore && page == pager.currentPage && page == shorts.lastIndex) { channelUrl = it }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean, codec: CodecChoice, audioCodec: AudioCodecChoice, quality: QualityChoice, onPlayer: (ExoPlayer) -> Unit, waitingForNext: Boolean = false, reserveDetailsBackSpace: Boolean = false, onOpenChannel: (String) -> Unit) {
+private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean, preload: Boolean = false, codec: CodecChoice, audioCodec: AudioCodecChoice, quality: QualityChoice, onPlayer: (ExoPlayer) -> Unit, waitingForNext: Boolean = false, reserveDetailsBackSpace: Boolean = false, onOpenChannel: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentActive by rememberUpdatedState(active)
     DisposableEffect(activity, active) {
         if (active) activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             if (active) activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    val player = remember(item.id) { PlayerFactory.bufferedPlayer(context).apply { repeatMode = Player.REPEAT_MODE_ONE }.also(onPlayer) }
+    val player = remember(item.id) { PlayerFactory.bufferedPlayer(context).apply { repeatMode = Player.REPEAT_MODE_ONE } }
     var streams by remember(item.id) { mutableStateOf<List<PlayerChoice>>(emptyList()) }
     var selected by remember(item.id) { mutableStateOf<PlayerChoice?>(null) }
     var audio by remember(item.id) { mutableStateOf<PlayerChoice?>(null) }
@@ -7218,6 +7401,19 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
     var lastActionWasPlay by remember { mutableStateOf(false) }
     var indicatorKey by remember { mutableIntStateOf(0) }
     var interactions by remember(item.id) { mutableStateOf(VideoInteractionState()) }
+    var shortPosition by remember(item.id) { mutableLongStateOf(0L) }
+    var shortBufferedPosition by remember(item.id) { mutableLongStateOf(0L) }
+    var shortDuration by remember(item.id) { mutableLongStateOf(0L) }
+    LaunchedEffect(player, active) {
+        if (!active) return@LaunchedEffect
+        while (true) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            shortPosition = pos
+            shortBufferedPosition = player.bufferedPosition.coerceAtLeast(pos)
+            shortDuration = player.duration.takeIf { it > 0L } ?: (shortMetadata?.durationSeconds?.times(1_000L) ?: 0L)
+            delay(250)
+        }
+    }
     var interactionBusy by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
@@ -7226,7 +7422,7 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
             .onFailure { AppLog.failure("shorts interactions video=${item.id}", it) }
     }
     LaunchedEffect(item.id, expandedTitle) {
-        if (!expandedTitle && cleanChannelDisplayName(item.subtitle) != null) return@LaunchedEffect
+        if (!expandedTitle && cleanChannelDisplayName(item.subtitle) != null && (shortMetadata?.authorAvatar?.isNotBlank() == true || item.channelThumbnail.isNotBlank())) return@LaunchedEffect
         runCatching { withContext(Dispatchers.IO) { YouTubeRepository.refreshVideoDetails(item.id) } }
             .onSuccess { shortMetadata = it }
             .onFailure { AppLog.failure("shorts details video=${item.id}", it) }
@@ -7273,25 +7469,42 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
         } else if (sabr != null && stream.sabrFormat != null && audio?.sabrFormat != null) {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearVideoSizeConstraints().build()
             SabrMediaFactory.create(sabr, stream.sabrFormat, audio!!.sabrFormat!!,
-                sabrDataSourceFactory(sabr.serverAbrStreamingUrl))
+                sabrDataSourceFactory(sabr.serverAbrStreamingUrl), showStatus = currentActive)
         } else {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearVideoSizeConstraints().build()
             val video = ProgressiveMediaSource.Factory(videoDataSourceFactory(stream.url)).createMediaSource(MediaItem.fromUri(stream.url))
             if (stream.videoOnly && audio != null) MergingMediaSource(true, video,
                 ProgressiveMediaSource.Factory(videoDataSourceFactory(audio!!.url)).createMediaSource(MediaItem.fromUri(audio!!.url))) else video
         }
-        player.setMediaSource(source); player.prepare(); player.setPlaybackSpeed(speed); player.playWhenReady = active
+        player.setMediaSource(source); player.prepare(); player.setPlaybackSpeed(speed); player.playWhenReady = currentActive
         selected = stream
     }
     val prioritizeQualityOverCodec = PlaybackPreferences.prioritizeQualityOverCodec
-    LaunchedEffect(item.id, active, codec, preferredAudioCodec, quality, prioritizeQualityOverCodec, vodTransport, liveTransport) {
-        if (!active) {
+    val shouldLoad = active || preload
+    LaunchedEffect(player, active) {
+        if (active) {
+            onPlayer(player)
+            if (player.currentPosition > 0L) {
+                player.seekTo(0L)
+            }
+            player.playWhenReady = true
+            if (player.playbackState == Player.STATE_READY && !player.isPlaying) {
+                player.play()
+            }
+        } else {
+            player.playWhenReady = false
+            player.pause()
+        }
+    }
+    LaunchedEffect(item.id, shouldLoad, codec, preferredAudioCodec, quality, prioritizeQualityOverCodec, vodTransport, liveTransport) {
+        if (!shouldLoad) {
             player.stop()
             player.clearMediaItems()
             return@LaunchedEffect
         }
+        if (!currentActive) delay(400)
         hasStartedPlayback = false
-        PlaybackLoadStatus.beginInitialLoad(item.id)
+        if (currentActive) PlaybackLoadStatus.beginInitialLoad(item.id)
         streams = emptyList(); audioTracks = emptyList(); selected = null; audio = null; sabrPlayback = null; visionOsPlayback = null; error = null
         var useSabrPath = vodTransport == VodTransport.SABR
         if (!useSabrPath) {
@@ -7410,7 +7623,7 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
             if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 player.pause()
             } else if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (active) {
+                if (currentActive) {
                     player.play()
                 }
             }
@@ -7439,8 +7652,12 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
                     hasStartedPlayback = true
                     shortLoadMessage = null
                     PlaybackLoadStatus.markPlaybackStarted(item.id)
+                    if (currentActive && !player.isPlaying) {
+                        player.playWhenReady = true
+                        player.play()
+                    }
                 }
-                else if (!hasStartedPlayback && state == Player.STATE_BUFFERING && PlaybackLoadStatus.message.value?.mediaId == item.id &&
+                else if (currentActive && !hasStartedPlayback && state == Player.STATE_BUFFERING && PlaybackLoadStatus.message.value?.mediaId == item.id &&
                     PlaybackLoadStatus.message.value?.text?.startsWith("SABR requested backoff") != true) {
                     PlaybackLoadStatus.show(item.id, "Buffering media…")
                 }
@@ -7448,6 +7665,12 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
                     player.seekTo(0L)
                     player.play()
                 }
+            }
+            override fun onPlayerError(cause: PlaybackException) {
+                Log.e("MaterialYT", "shorts player ${cause.errorCodeName}", cause)
+                PlaybackLoadStatus.setBuffering(item.id, false)
+                PlaybackLoadStatus.clear(item.id)
+                error = "${cause.errorCodeName}: ${cause.cause?.message ?: cause.localizedMessage}"
             }
         }
         player.addListener(playbackListener)
@@ -7516,7 +7739,7 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
             if (!hasStartedPlayback || shortLoadMessage?.startsWith("SABR requested backoff") == true) shortLoadMessage?.let { message ->
                 PlaybackLoadingStatus(message, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
             }
-            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 28.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier
@@ -7539,7 +7762,7 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text(displayShortTitle(shortMetadata?.title, item.title), color = ComposeColor.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { expandedTitle = true })
+                    ExpandableCommentText(displayShortTitle(shortMetadata?.title, item.title), style = LocalTextStyle.current.copy(color = ComposeColor.White), collapsedMaxLines = 2, modifier = Modifier.clickable { expandedTitle = true })
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(onClick = { toggleLike() }, enabled = !interactionBusy) {
@@ -7568,6 +7791,43 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
                     )
                 }
             }
+            val totalMs = shortDuration.coerceAtLeast(1L)
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                    Text(formatTime(shortPosition), color = ComposeColor.White.copy(alpha = .78f), style = MaterialTheme.typography.labelSmall)
+                    Spacer(Modifier.weight(1f))
+                    Text("Buffered ${formatTime(shortBufferedPosition)} • ${formatTime(shortDuration)}", color = ComposeColor.White.copy(alpha = .78f), style = MaterialTheme.typography.labelSmall)
+                }
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .pointerInput(item.id, totalMs) {
+                            detectTapGestures { offset ->
+                                val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val ms = (frac * totalMs).toLong()
+                                shortPosition = ms
+                                player.seekTo(ms)
+                            }
+                        }
+                        .pointerInput(item.id, totalMs) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                val ms = (frac * totalMs).toLong()
+                                shortPosition = ms
+                                player.seekTo(ms)
+                            }
+                        }
+                ) {
+                    val total = totalMs.toFloat()
+                    val stroke = 3.dp.toPx()
+                    val y = size.height - stroke / 2f
+                    drawLine(ComposeColor.White.copy(alpha = .24f), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = stroke)
+                    drawLine(ComposeColor.White.copy(alpha = .55f), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width * (shortBufferedPosition / total).coerceIn(0f, 1f), y), strokeWidth = stroke)
+                    drawLine(ComposeColor.White, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width * (shortPosition / total).coerceIn(0f, 1f), y), strokeWidth = stroke)
+                }
+            }
             if (expandedTitle) Surface(Modifier.fillMaxSize(), color = ComposeColor.Black.copy(alpha = .94f)) {
                 val views = shortMetadata?.viewCount ?: -1L
                 val likes = interactions.likeText.ifBlank { shortMetadata?.likeText.orEmpty().ifBlank { "—" } }
@@ -7590,7 +7850,7 @@ private fun ShortPlayer(activity: MainActivity, item: FeedItem, active: Boolean,
                         )
                         IconButton(onClick = { expandedTitle = false }) { Icon(Icons.Default.Close, "Close details", tint = ComposeColor.White) }
                     }
-                    Text(displayShortTitle(shortMetadata?.title, item.title), color = ComposeColor.White, style = MaterialTheme.typography.titleLarge)
+                    ExpandableCommentText(displayShortTitle(shortMetadata?.title, item.title), style = MaterialTheme.typography.titleLarge.copy(color = ComposeColor.White), collapsedMaxLines = 10)
                     Row(Modifier.padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                         Column { Text(if (views >= 0) formatCount(views) else "—", color = ComposeColor.White, style = MaterialTheme.typography.titleLarge); Text("Views", color = ComposeColor.LightGray) }
                         Column { Text(likes, color = ComposeColor.White, style = MaterialTheme.typography.titleLarge); Text("Likes", color = ComposeColor.LightGray) }
@@ -8663,10 +8923,11 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                             IconButton(onClick = { fullscreen = true; activity.fullscreen(true) }) { Icon(Icons.Default.Fullscreen, "Fullscreen") }
                             if (Build.VERSION.SDK_INT >= 26) IconButton(onClick = { activity.pip() }) { Icon(Icons.Default.PictureInPicture, "Picture in picture") }
                         }
-                        Text(
+                        ExpandableCommentText(
                             videoMetadata?.title ?: "Video",
                             Modifier.fillMaxWidth().clickable { phonePanel = VideoPhonePanel.DETAILS }.padding(horizontal = 16.dp, vertical = 12.dp),
                             style = MaterialTheme.typography.titleLarge,
+                            collapsedMaxLines = 3,
                         )
                         Text(
                             if (videoMetadata == null) "" else listOfNotNull(
@@ -8776,7 +9037,7 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                             }
                             HorizontalDivider()
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                Text(videoMetadata?.title ?: "Video", style = MaterialTheme.typography.titleMedium)
+                                ExpandableCommentText(videoMetadata?.title ?: "Video", style = MaterialTheme.typography.titleMedium, collapsedMaxLines = 10)
                                 Row(Modifier.padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                                     Column { Text(if (views >= 0) formatCount(views) else "—", style = MaterialTheme.typography.titleLarge); Text(videoAudienceLabel(videoMetadata), style = MaterialTheme.typography.labelMedium) }
                                     Column { Text(likesText, style = MaterialTheme.typography.titleLarge); Text("Likes", style = MaterialTheme.typography.labelMedium) }
@@ -8849,7 +9110,7 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                                     Text("Description", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                                     IconButton(onClick = { phonePanel = VideoPhonePanel.MAIN }) { Icon(Icons.Default.Close, "Close details") }
                                 }
-                                Text(videoMetadata?.title ?: "Video", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                                ExpandableCommentText(videoMetadata?.title ?: "Video", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium, collapsedMaxLines = 10)
                                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                                     Column { Text(if (views >= 0) formatCount(views) else "—", style = MaterialTheme.typography.titleLarge); Text(videoAudienceLabel(videoMetadata), style = MaterialTheme.typography.labelMedium) }
                                     Column { Text(likesText, style = MaterialTheme.typography.titleLarge); Text("Likes", style = MaterialTheme.typography.labelMedium) }
@@ -9063,12 +9324,15 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
 }
 
 @Composable
-private fun LoginScreen(onBack: () -> Unit, onSignedIn: () -> Unit) {
+private fun LoginScreen(clearCookies: Boolean = true, onBack: () -> Unit, onSignedIn: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
+    var completed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) { IconButton(onClick = onBack) { Icon(Icons.Default.Close, "Close login") }; Text("Sign in with Google", style = MaterialTheme.typography.titleLarge) }
+        Row(verticalAlignment = Alignment.CenterVertically) { IconButton(onClick = onBack) { Icon(Icons.Default.Close, "Close login") }; Text("Sign in", style = MaterialTheme.typography.titleLarge) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         AndroidView(factory = { context ->
+            GoogleAccountStore.prepareForNewSignIn(clearCookies = clearCookies)
             WebView(context).apply {
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                 settings.userAgentString = settings.userAgentString.replace("; wv", "")
@@ -9077,9 +9341,25 @@ private fun LoginScreen(onBack: () -> Unit, onSignedIn: () -> Unit) {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         loading = false
                         val host = runCatching { android.net.Uri.parse(url.orEmpty()).host.orEmpty() }.getOrDefault("")
-                        if (host == "youtube.com" || host.endsWith(".youtube.com")) {
+                        if (!completed && (host == "youtube.com" || host.endsWith(".youtube.com"))) {
                             CookieManager.getInstance().flush()
-                            if (YouTubeRepository.signedIn()) onSignedIn()
+                            if (YouTubeRepository.signedIn()) {
+                                completed = true
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        YouTubeRepository.resetAccountSession()
+                                        val profile = YouTubeRepository.currentAccountProfile()
+                                        GoogleAccountStore.saveSignedInAccount(
+                                            name = profile?.name ?: "Account",
+                                            handle = profile?.handle.orEmpty(),
+                                            email = profile?.email.orEmpty(),
+                                            avatarUrl = profile?.avatarUrl.orEmpty(),
+                                            updateActiveIfMatched = !clearCookies,
+                                        )
+                                    }
+                                    onSignedIn()
+                                }
+                            }
                         }
                     }
                 }
@@ -9110,7 +9390,39 @@ private fun OwnAccountScreen(activity: MainActivity, codec: CodecChoice, audioCo
 private fun AccountScreen(activity: MainActivity, theme: ThemeMode, color: AppColor, codec: CodecChoice, audioCodec: AudioCodecChoice, quality: QualityChoice, videoDecoderMode: DecoderMode, audioDecoderMode: DecoderMode, vodTransport: VodTransport, onTheme: (ThemeMode) -> Unit, onColor: (AppColor) -> Unit, onCodec: (CodecChoice) -> Unit, onAudioCodec: (AudioCodecChoice) -> Unit, onQuality: (QualityChoice) -> Unit, onVideoDecoderMode: (DecoderMode) -> Unit, onAudioDecoderMode: (DecoderMode) -> Unit, onVodTransport: (VodTransport) -> Unit, onPlayer: (ExoPlayer) -> Unit, onPlayerMode: (Boolean) -> Unit, openVideo: (String, List<FeedItem>, Int) -> Unit, onAuth: (Boolean) -> Unit) {
     var destination by remember { mutableStateOf("account") }
     var signedIn by remember { mutableStateOf(YouTubeRepository.signedIn()) }
-    if (destination == "login") { LoginScreen({ destination = "account" }) { signedIn = true; onAuth(true); destination = "account" }; return }
+    var loginClearCookies by remember { mutableStateOf(true) }
+    var savedAccounts by remember { mutableStateOf(GoogleAccountStore.accounts()) }
+    var activeAccountId by remember { mutableStateOf(GoogleAccountStore.activeAccountId()) }
+    var showAccountsPopup by remember { mutableStateOf(false) }
+    LaunchedEffect(signedIn, activeAccountId) {
+        val currentAcc = GoogleAccountStore.activeAccount()
+        if (signedIn && (currentAcc == null || currentAcc.email.isBlank() || currentAcc.name == "Account" || currentAcc.name.startsWith("{") || currentAcc.handle.startsWith("{"))) {
+            withContext(Dispatchers.IO) {
+                val profile = YouTubeRepository.currentAccountProfile()
+                if (profile != null || currentAcc == null) {
+                    GoogleAccountStore.saveSignedInAccount(
+                        name = profile?.name ?: currentAcc?.name ?: "Account",
+                        handle = profile?.handle ?: currentAcc?.handle.orEmpty(),
+                        email = profile?.email ?: currentAcc?.email.orEmpty(),
+                        avatarUrl = profile?.avatarUrl ?: currentAcc?.avatarUrl.orEmpty(),
+                        updateActiveIfMatched = currentAcc != null,
+                    )
+                }
+            }
+        }
+        savedAccounts = GoogleAccountStore.accounts()
+        activeAccountId = GoogleAccountStore.activeAccountId()
+    }
+    if (destination == "login") {
+        LoginScreen(clearCookies = loginClearCookies, onBack = { destination = "account" }) {
+            signedIn = true
+            savedAccounts = GoogleAccountStore.accounts()
+            activeAccountId = GoogleAccountStore.activeAccountId()
+            onAuth(true)
+            destination = "account"
+        }
+        return
+    }
     if (destination == "your_account") { OwnAccountScreen(activity, codec, audioCodec, quality, onPlayer, openVideo) { destination = "account" }; return }
     if (destination == "history") { NativeFeedScreen(activity, "History", Icons.Default.History, codec, audioCodec, quality, onPlayer, onPlayerMode, openVideo, onBack = { destination = "account" }, allowRemoveFromHistory = true) { YouTubeRepository.history() }; return }
     if (destination == "notifications") {
@@ -9133,14 +9445,158 @@ private fun AccountScreen(activity: MainActivity, theme: ThemeMode, color: AppCo
         return
     }
     if (destination == "playlists") { NativeFeedScreen(activity, "Playlists", Icons.Default.PlaylistPlay, codec, audioCodec, quality, onPlayer, onPlayerMode, openVideo, onBack = { destination = "account" }, allowCreatePlaylist = true) { YouTubeRepository.library() }; return }
+    if (destination == "manage_accounts") {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { destination = "account" }) { Icon(Icons.Default.ArrowBack, "Back to Account") }
+                    Text("Manage Accounts", style = MaterialTheme.typography.headlineMedium)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { loginClearCookies = true; destination = "login" }) { Text("Sign in") }
+                    if (signedIn) {
+                        OutlinedButton(onClick = { loginClearCookies = true; destination = "login" }) { Text("Refresh sign-in") }
+                        TextButton(onClick = {
+                            GoogleAccountStore.signOutCurrent()
+                            signedIn = false
+                            savedAccounts = GoogleAccountStore.accounts()
+                            activeAccountId = GoogleAccountStore.activeAccountId()
+                            onAuth(false)
+                        }) { Text("Sign out") }
+                    }
+                }
+            }
+            if (savedAccounts.isEmpty()) {
+                item { Text("No saved accounts yet. Tap Sign in to add an account.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else {
+                items(savedAccounts, key = { it.id }) { acc ->
+                    val isActive = acc.id == activeAccountId && signedIn
+                    ElevatedCard(Modifier.fillMaxWidth().clickable {
+                        if (!isActive && GoogleAccountStore.switchTo(acc.id)) {
+                            signedIn = YouTubeRepository.signedIn()
+                            savedAccounts = GoogleAccountStore.accounts()
+                            activeAccountId = GoogleAccountStore.activeAccountId()
+                            onAuth(signedIn)
+                        }
+                    }) {
+                        ListItem(
+                            headlineContent = { Text(acc.name) },
+                            supportingContent = {
+                                Text(listOfNotNull(
+                                    acc.email.takeIf(String::isNotBlank),
+                                    acc.handle.takeIf(String::isNotBlank),
+                                    if (isActive) "Active" else "Tap to switch",
+                                ).joinToString(" • "))
+                            },
+                            leadingContent = {
+                                if (acc.avatarUrl.isNotBlank()) AsyncImage(acc.avatarUrl, acc.name, Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                                else Icon(Icons.Default.AccountCircle, null, Modifier.size(40.dp))
+                            },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isActive) Icon(Icons.Default.Check, "Active", tint = MaterialTheme.colorScheme.primary)
+                                    IconButton(onClick = {
+                                        val wasActive = acc.id == activeAccountId
+                                        GoogleAccountStore.removeAccount(acc.id)
+                                        savedAccounts = GoogleAccountStore.accounts()
+                                        activeAccountId = GoogleAccountStore.activeAccountId()
+                                        if (wasActive) { signedIn = YouTubeRepository.signedIn(); onAuth(signedIn) }
+                                    }) { Icon(Icons.Default.Delete, "Remove account") }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     if (destination == "account") {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { Text("Account", style = MaterialTheme.typography.headlineMedium) }
-            item { ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp)) { Column(Modifier.padding(22.dp)) { Icon(Icons.Default.AccountCircle, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.height(12.dp)); Text(if (signedIn) "Google account connected" else "Make MaterialYT yours", style = MaterialTheme.typography.titleLarge); Text(if (signedIn) "Your session powers native Home, History, YT Music, playback and comments." else "Sign in once. Only the Google login screen uses the web; your content stays in MaterialYT's native UI."); Spacer(Modifier.height(16.dp)); Button(onClick = { destination = "login" }) { Text(if (signedIn) "Refresh sign-in" else "Sign in with Google") } } } }
+            item {
+                val activeAcc = savedAccounts.firstOrNull { it.id == activeAccountId }
+                ElevatedCard(Modifier.fillMaxWidth().clickable { showAccountsPopup = true }, shape = RoundedCornerShape(28.dp)) {
+                    Column(Modifier.padding(22.dp)) {
+                        if (activeAcc != null && activeAcc.avatarUrl.isNotBlank()) AsyncImage(activeAcc.avatarUrl, activeAcc.name, Modifier.size(54.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Icon(Icons.Default.AccountCircle, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (signedIn) (activeAcc?.name ?: "Signed in") else "Make MaterialYT yours", style = MaterialTheme.typography.titleLarge)
+                        val identityParts = listOfNotNull(activeAcc?.email?.takeIf(String::isNotBlank), activeAcc?.handle?.takeIf(String::isNotBlank))
+                        Text(when {
+                            signedIn && identityParts.isNotEmpty() -> "${identityParts.joinToString(" • ")} • Your session powers native Home, History, YT Music, playback and comments."
+                            signedIn -> "Your session powers native Home, History, YT Music, playback and comments."
+                            else -> "Sign in once. Only the Google login screen uses the web; your content stays in MaterialYT's native UI."
+                        })
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { showAccountsPopup = true }) { Text(if (savedAccounts.size > 1) "Switch account (${savedAccounts.size})" else "Accounts") }
+                            OutlinedButton(onClick = { destination = "manage_accounts" }) { Text("Manage Accounts") }
+                        }
+                    }
+                }
+            }
             if (signedIn) item { ListItem(headlineContent = { Text("Your Account") }, supportingContent = { Text("Open your channel") }, leadingContent = { Icon(Icons.Default.AccountCircle, null) }, trailingContent = { Icon(Icons.Default.ChevronRight, null) }, modifier = Modifier.clickable { destination = "your_account" }) }
             if (signedIn) item { ListItem(headlineContent = { Text("History") }, leadingContent = { Icon(Icons.Default.History, null) }, trailingContent = { Icon(Icons.Default.ChevronRight, null) }, modifier = Modifier.clickable { destination = "history" }) }
             if (signedIn) item { ListItem(headlineContent = { Text("Playlists") }, leadingContent = { Icon(Icons.Default.PlaylistPlay, null) }, trailingContent = { Icon(Icons.Default.ChevronRight, null) }, modifier = Modifier.clickable { destination = "playlists" }) }
+            item { ListItem(headlineContent = { Text("Manage Accounts") }, supportingContent = { Text("${savedAccounts.size} saved account(s)") }, leadingContent = { Icon(Icons.Default.AccountCircle, null) }, trailingContent = { Icon(Icons.Default.ChevronRight, null) }, modifier = Modifier.clickable { destination = "manage_accounts" }) }
             item { ListItem(headlineContent = { Text("Settings") }, supportingContent = { Text("Appearance, codec and backend protocol") }, leadingContent = { Icon(Icons.Default.Settings, null) }, trailingContent = { Icon(Icons.Default.ChevronRight, null) }, modifier = Modifier.clickable { destination = "settings" }) }
+        }
+        if (showAccountsPopup) {
+            AlertDialog(
+                onDismissRequest = { showAccountsPopup = false },
+                title = { Text("Accounts") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (savedAccounts.isEmpty()) {
+                            Text("No accounts signed in yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            savedAccounts.forEach { acc ->
+                                val isActive = acc.id == activeAccountId && signedIn
+                                ListItem(
+                                    headlineContent = { Text(acc.name) },
+                                    supportingContent = {
+                                        Text(listOfNotNull(
+                                            acc.email.takeIf(String::isNotBlank),
+                                            acc.handle.takeIf(String::isNotBlank),
+                                            if (isActive) "Active" else "Tap to switch",
+                                        ).joinToString(" • "))
+                                    },
+                                    leadingContent = {
+                                        if (acc.avatarUrl.isNotBlank()) AsyncImage(acc.avatarUrl, acc.name, Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                                        else Icon(Icons.Default.AccountCircle, null, Modifier.size(36.dp))
+                                    },
+                                    trailingContent = { if (isActive) Icon(Icons.Default.Check, "Active", tint = MaterialTheme.colorScheme.primary) },
+                                    modifier = Modifier.clickable {
+                                        showAccountsPopup = false
+                                        if (!isActive && GoogleAccountStore.switchTo(acc.id)) {
+                                            signedIn = YouTubeRepository.signedIn()
+                                            savedAccounts = GoogleAccountStore.accounts()
+                                            activeAccountId = GoogleAccountStore.activeAccountId()
+                                            onAuth(signedIn)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        HorizontalDivider()
+                        ListItem(headlineContent = { Text("Sign in") }, supportingContent = { Text("Add or sign into an account") }, leadingContent = { Icon(Icons.Default.Add, null) }, modifier = Modifier.clickable { showAccountsPopup = false; loginClearCookies = true; destination = "login" })
+                        if (signedIn) ListItem(headlineContent = { Text("Refresh sign-in") }, leadingContent = { Icon(Icons.Default.Refresh, null) }, modifier = Modifier.clickable { showAccountsPopup = false; loginClearCookies = true; destination = "login" })
+                        ListItem(headlineContent = { Text("Manage Accounts") }, leadingContent = { Icon(Icons.Default.Settings, null) }, modifier = Modifier.clickable { showAccountsPopup = false; destination = "manage_accounts" })
+                        if (signedIn) ListItem(headlineContent = { Text("Sign out") }, leadingContent = { Icon(Icons.Default.ExitToApp, null) }, modifier = Modifier.clickable {
+                            showAccountsPopup = false
+                            GoogleAccountStore.signOutCurrent()
+                            signedIn = false
+                            savedAccounts = GoogleAccountStore.accounts()
+                            activeAccountId = GoogleAccountStore.activeAccountId()
+                            onAuth(false)
+                        })
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showAccountsPopup = false }) { Text("Close") } },
+            )
         }
         return
     }
@@ -9331,19 +9787,31 @@ private fun CommentComposer(
     busy: Boolean,
     placeholder: String = "Add a comment",
     actionLabel: String = "Post",
+    prefill: String = "",
+    prefillKey: Int = 0,
+    focusRequester: FocusRequester? = null,
+    onKeyboardDismissed: (() -> Unit)? = null,
     onPosted: (VideoComment) -> Unit = {},
     onSubmit: suspend (String, String) -> VideoComment,
 ) {
-    var value by remember(params) { mutableStateOf("") }
+    var value by remember(params, prefillKey) { mutableStateOf(prefill) }
     var sending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeBottom = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
+    var sawKeyboard by remember(prefillKey) { mutableStateOf(false) }
+    LaunchedEffect(imeBottom) {
+        if (imeBottom > 0) sawKeyboard = true
+        else if (sawKeyboard && onKeyboardDismissed != null) onKeyboardDismissed()
+    }
     if (!YouTubeRepository.signedIn()) return
+    MentionSuggestionsBar(value, onTextChange = { value = it; status = null }, Modifier.padding(horizontal = 16.dp))
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = value,
             onValueChange = { value = it; status = null },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).let { if (focusRequester != null) it.focusRequester(focusRequester) else it },
             placeholder = { Text(if (params == null) "Replying is unavailable" else placeholder) },
             enabled = params != null && !sending,
             maxLines = 4,
@@ -9412,7 +9880,11 @@ private fun VideoCommentsSheet(videoId: String, onDismiss: () -> Unit) {
         loading = false
     }
 
+    val outerOpenChannel = LocalOpenChannel.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalOpenChannel provides outerOpenChannel?.let { open ->
+            { chUrl -> onDismiss(); open(chUrl) }
+        }) {
         val sheetListState = rememberLazyListState()
         val isSheetScrollingUp by rememberScrollDirection(sheetListState)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -9438,6 +9910,7 @@ private fun VideoCommentsSheet(videoId: String, onDismiss: () -> Unit) {
                 else comments.map { if (it.id == comment.id) changed else it }
             } }
             item { CommentPaginationFooter(loading, continuation, error, ::loadMore) }
+        }
         }
     }
 }
@@ -9868,6 +10341,76 @@ private fun LiveChatMessageRow(message: LiveChatMessage) {
 }
 
 @Composable
+private fun CreatorHeartBadge(avatarUrl: String) {
+    Box(Modifier.size(22.dp)) {
+        if (avatarUrl.isNotBlank()) {
+            AsyncImage(model = avatarUrl, contentDescription = "Hearted by creator", modifier = Modifier.size(18.dp).clip(CircleShape).align(Alignment.TopStart), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Default.AccountCircle, contentDescription = "Hearted by creator", modifier = Modifier.size(18.dp).align(Alignment.TopStart), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(modifier = Modifier.size(12.dp).align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(10.dp), tint = ComposeColor(0xFFFF0033))
+        }
+    }
+}
+
+@Composable
+private fun MentionSuggestionsBar(
+    text: String,
+    onTextChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val match = remember(text) { Regex("(?:^|\\s)@([\\p{L}\\p{N}._-]*)$").find(text) }
+    val query = match?.groupValues?.getOrNull(1)
+    if (query == null) return
+
+    var suggestions by remember { mutableStateOf<List<Pair<MentionSuggestion, Boolean>>>(emptyList()) }
+    LaunchedEffect(query) {
+        val local = MentionHistoryStore.history(query).map { it to true }
+        suggestions = local
+        if (YouTubeRepository.signedIn()) {
+            delay(120)
+            val remote = withContext(Dispatchers.IO) { YouTubeRepository.userMentionSuggestions(query) }
+            val seen = local.map { it.first.handle.lowercase() }.toMutableSet()
+            val merged = local.toMutableList()
+            remote.forEach { item ->
+                if (seen.add(item.handle.lowercase())) merged.add(item to false)
+            }
+            suggestions = merged
+        }
+    }
+    if (suggestions.isEmpty()) return
+
+    Surface(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(14.dp), tonalElevation = 4.dp) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(suggestions, key = { (s, rec) -> "${s.channelId}-${s.handle}-$rec" }) { (item, isRecent) ->
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.clickable {
+                        MentionHistoryStore.record(item)
+                        val atStart = text.lastIndexOf('@')
+                        if (atStart >= 0) onTextChange(text.substring(0, atStart) + "@${item.handle} ")
+                    },
+                ) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (item.avatarUrl.isNotBlank()) AsyncImage(item.avatarUrl, item.displayName, Modifier.size(22.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Icon(Icons.Default.AccountCircle, null, Modifier.size(22.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(item.displayName, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                if (item.isVerified) Icon(Icons.Default.Verified, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(if (isRecent) "@${item.handle} • Recent" else "@${item.handle}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExpandableCommentText(
     text: String,
     modifier: Modifier = Modifier,
@@ -9876,10 +10419,39 @@ private fun ExpandableCommentText(
 ) {
     var expanded by remember(text) { mutableStateOf(false) }
     var hasOverflow by remember(text) { mutableStateOf(false) }
+    val openChannel = LocalOpenChannel.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, primaryColor, openChannel) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            val regex = Regex("(?<![\\p{L}\\p{N}._-])@([\\p{L}\\p{N}._-]+)")
+            var cursor = 0
+            for (m in regex.findAll(text)) {
+                if (m.range.first > cursor) append(text.substring(cursor, m.range.first))
+                val handle = m.groupValues[1].trimEnd('.')
+                val trailing = m.value.substring(1 + handle.length)
+                if (openChannel != null && handle.isNotEmpty()) {
+                    pushLink(
+                        androidx.compose.ui.text.LinkAnnotation.Clickable(
+                            tag = "mention:$handle",
+                            styles = androidx.compose.ui.text.TextLinkStyles(
+                                style = androidx.compose.ui.text.SpanStyle(color = primaryColor, fontWeight = FontWeight.Medium)
+                            ),
+                            linkInteractionListener = { openChannel("https://www.youtube.com/@$handle") },
+                        )
+                    )
+                    append("@$handle")
+                    pop()
+                    if (trailing.isNotEmpty()) append(trailing)
+                } else append(m.value)
+                cursor = m.range.last + 1
+            }
+            if (cursor < text.length) append(text.substring(cursor))
+        }
+    }
 
     Column(modifier = modifier) {
         Text(
-            text = text,
+            text = annotated,
             maxLines = if (expanded) Int.MAX_VALUE else collapsedMaxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { textLayoutResult ->
@@ -9918,7 +10490,12 @@ private fun VideoCommentNode(videoId: String, comment: VideoComment, isOwnVideo:
         }
         Spacer(Modifier.height(6.dp))
         ExpandableCommentText(comment.text)
-        if (comment.likes.isNotBlank()) Text("${comment.likes} likes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (comment.likes.isNotBlank() || comment.creatorHeart) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (comment.likes.isNotBlank()) Text("${comment.likes} likes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (comment.creatorHeart) CreatorHeartBadge(comment.creatorHeartAvatar)
+            }
+        }
         if (comment.replyCount > 0 || comment.repliesContinuation != null || comment.createReplyParams != null) {
             TextButton(onClick = { showReplies = true }) {
                 Text(if (comment.replyCount > 0) "View ${comment.replyCount} replies" else "View replies")
@@ -9978,18 +10555,42 @@ private fun CommentRepliesSheet(videoId: String, comment: VideoComment, isOwnVid
         initialFocus.requestFocus()
     }
 
+    val outerOpenChannel = LocalOpenChannel.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalOpenChannel provides outerOpenChannel?.let { open ->
+            { chUrl -> onDismiss(); open(chUrl) }
+        }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDismiss, modifier = Modifier.focusRequester(initialFocus)) { Icon(Icons.Default.ArrowBack, "Back to comments") }
             Text("Replies", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             IconButton(onClick = { refresh++ }, enabled = !loading) { Icon(Icons.Default.Refresh, "Refresh replies") }
         }
         HorizontalDivider()
-        CommentComposer(parentComment.createReplyParams, loading, "Add a reply", "Reply", onPosted = { posted ->
-            if (posted.id.startsWith("local-")) refresh++
-            else replies = (listOf(posted) + replies).distinctBy { it.id }
-        }) { params, text ->
-            withContext(Dispatchers.IO) { YouTubeRepository.postCommentReply(params, text) }
+        var replyPrefill by remember(parentComment.id) { mutableStateOf("") }
+        var replyPrefillKey by remember(parentComment.id) { mutableIntStateOf(0) }
+        var showReplyComposer by remember(parentComment.id) { mutableStateOf(false) }
+        val replyFocus = remember { FocusRequester() }
+        LaunchedEffect(replyPrefillKey) {
+            if (showReplyComposer) runCatching { replyFocus.requestFocus() }
+        }
+        if (showReplyComposer || parentComment.createReplyParams != null) {
+            CommentComposer(
+                params = parentComment.createReplyParams,
+                busy = loading,
+                placeholder = if (replyPrefill.isNotBlank()) "Reply to ${replyPrefill.trim()}…" else "Add a reply",
+                actionLabel = "Reply",
+                prefill = replyPrefill,
+                prefillKey = replyPrefillKey,
+                focusRequester = if (showReplyComposer) replyFocus else null,
+                onKeyboardDismissed = if (showReplyComposer) { { showReplyComposer = false; replyPrefill = ""; replyPrefillKey++ } } else null,
+                onPosted = { posted ->
+                    showReplyComposer = false; replyPrefill = ""; replyPrefillKey++
+                    if (posted.id.startsWith("local-")) refresh++
+                    else replies = (listOf(posted) + replies).distinctBy { it.id }
+                },
+            ) { params, text ->
+                withContext(Dispatchers.IO) { YouTubeRepository.postCommentReply(params, text) }
+            }
         }
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
@@ -10004,17 +10605,31 @@ private fun CommentRepliesSheet(videoId: String, comment: VideoComment, isOwnVid
                 }
                 HorizontalDivider()
             }
-            items(replies, key = { it.id }) { reply -> VideoCommentNodeSummary(videoId, reply, isOwnVideo = isOwnVideo) { changed ->
-                replies = if (changed == null) replies.filterNot { it.id == reply.id }
-                else replies.map { if (it.id == reply.id) changed else it }
-            } }
+            items(replies, key = { it.id }) { reply ->
+                VideoCommentNodeSummary(
+                    videoId = videoId,
+                    comment = reply,
+                    isOwnVideo = isOwnVideo,
+                    onReply = if (parentComment.createReplyParams != null && YouTubeRepository.signedIn()) {
+                        { handle ->
+                            replyPrefill = "@${handle.trim().removePrefix("@")} "
+                            showReplyComposer = true
+                            replyPrefillKey++
+                        }
+                    } else null,
+                ) { changed ->
+                    replies = if (changed == null) replies.filterNot { it.id == reply.id }
+                    else replies.map { if (it.id == reply.id) changed else it }
+                }
+            }
             item { CommentPaginationFooter(loading, continuation, error, ::loadMore) }
+        }
         }
     }
 }
 
 @Composable
-private fun VideoCommentNodeSummary(videoId: String, comment: VideoComment, isOwnVideo: Boolean = false, onChanged: (VideoComment?) -> Unit) {
+private fun VideoCommentNodeSummary(videoId: String, comment: VideoComment, isOwnVideo: Boolean = false, onReply: ((String) -> Unit)? = null, onChanged: (VideoComment?) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (comment.avatar.isNotBlank()) AsyncImage(comment.avatar, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -10026,18 +10641,35 @@ private fun VideoCommentNodeSummary(videoId: String, comment: VideoComment, isOw
             CommentActions(videoId, comment, isOwnVideo = isOwnVideo, onChanged = onChanged)
         }
         ExpandableCommentText(comment.text, Modifier.padding(top = 6.dp))
-        if (comment.likes.isNotBlank()) Text("${comment.likes} likes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (comment.likes.isNotBlank() || comment.creatorHeart || (YouTubeRepository.signedIn() && !comment.id.startsWith("local-"))) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (comment.likes.isNotBlank()) Text("${comment.likes} likes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (comment.creatorHeart) CreatorHeartBadge(comment.creatorHeartAvatar)
+                if (onReply != null && !comment.id.startsWith("local-")) {
+                    TextButton(
+                        onClick = { onReply(comment.author) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Reply", style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun CommentActions(videoId: String, comment: VideoComment, isOwnVideo: Boolean = false, onChanged: (VideoComment?) -> Unit) {
     val canDeleteAsVideoOwner = isOwnVideo && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
+    val canModRemove = !comment.isOwn && !canDeleteAsVideoOwner && !comment.moderateRemoveAction.isNullOrBlank() && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
+    val canHideUser = !comment.isOwn && !comment.hideUserAction.isNullOrBlank() && !comment.id.startsWith("local-") && YouTubeRepository.signedIn()
     val canReport = !comment.isOwn && !comment.reportParams.isNullOrBlank() && YouTubeRepository.signedIn()
-    if ((!comment.isOwn && !canDeleteAsVideoOwner && !canReport) || comment.id.startsWith("local-")) return
+    val canToggleHeart = YouTubeRepository.signedIn() && !comment.id.startsWith("local-") &&
+        (if (comment.creatorHeart) !comment.unheartAction.isNullOrBlank() else !comment.heartAction.isNullOrBlank())
+    if ((!comment.isOwn && !canDeleteAsVideoOwner && !canModRemove && !canHideUser && !canReport && !canToggleHeart) || comment.id.startsWith("local-")) return
     var menu by remember(comment.id) { mutableStateOf(false) }
     var editing by remember(comment.id) { mutableStateOf(false) }
     var confirmingDelete by remember(comment.id) { mutableStateOf(false) }
+    var confirmingModRemove by remember(comment.id) { mutableStateOf(false) }
+    var confirmingHideUser by remember(comment.id) { mutableStateOf(false) }
     var reporting by remember(comment.id) { mutableStateOf(false) }
     var editText by remember(comment.id, comment.text) { mutableStateOf(comment.text) }
     var working by remember(comment.id) { mutableStateOf(false) }
@@ -10051,6 +10683,20 @@ private fun CommentActions(videoId: String, comment: VideoComment, isOwnVideo: B
     Box {
         IconButton(onClick = { menu = true }, enabled = !working) { Icon(Icons.Default.MoreVert, "Comment actions") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (canToggleHeart) DropdownMenuItem(
+                text = { Text(if (comment.creatorHeart) "Remove heart" else "Heart comment") },
+                leadingIcon = { Icon(if (comment.creatorHeart) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (comment.creatorHeart) ComposeColor(0xFFFF0033) else LocalContentColor.current) },
+                onClick = {
+                    menu = false; working = true; error = null
+                    val targetHeart = !comment.creatorHeart
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { YouTubeRepository.toggleCreatorHeart(targetHeart, comment.heartAction, comment.unheartAction) } }
+                            .onSuccess { nextHeart -> onChanged(comment.copy(creatorHeart = nextHeart)) }
+                            .onFailure { error = it.message ?: "Failed to update heart" }
+                        working = false
+                    }
+                },
+            )
             if (comment.isOwn && comment.updateParams != null) DropdownMenuItem(
                 text = { Text("Edit") },
                 leadingIcon = { Icon(Icons.Default.Edit, null) },
@@ -10061,6 +10707,16 @@ private fun CommentActions(videoId: String, comment: VideoComment, isOwnVideo: B
                 leadingIcon = { Icon(Icons.Default.Delete, null) },
                 onClick = { menu = false; error = null; confirmingDelete = true },
             )
+            if (canModRemove) DropdownMenuItem(
+                text = { Text("Remove") },
+                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                onClick = { menu = false; error = null; confirmingModRemove = true },
+            )
+            if (canHideUser) DropdownMenuItem(
+                text = { Text("Hide user from channel") },
+                leadingIcon = { Icon(Icons.Default.Block, null) },
+                onClick = { menu = false; error = null; confirmingHideUser = true },
+            )
             if (canReport) DropdownMenuItem(
                 text = { Text("Report") },
                 leadingIcon = { Icon(Icons.Default.Flag, null) },
@@ -10068,6 +10724,50 @@ private fun CommentActions(videoId: String, comment: VideoComment, isOwnVideo: B
             )
         }
     }
+
+    if (confirmingModRemove) AlertDialog(
+        onDismissRequest = { if (!working) confirmingModRemove = false },
+        title = { Text("Hold for review") },
+        text = { Column {
+            Text("This comment will be held for review in YouTube Studio.")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        } },
+        dismissButton = { TextButton(onClick = { confirmingModRemove = false }, enabled = !working) { Text("Cancel") } },
+        confirmButton = { Button(onClick = {
+            val action = comment.moderateRemoveAction ?: return@Button
+            working = true
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { YouTubeRepository.performCommentModerationAction(action) } }
+                    .onSuccess { confirmingModRemove = false; onChanged(null) }
+                    .onFailure { error = it.message ?: "Could not remove comment" }
+                working = false
+            }
+        }, enabled = !working) {
+            if (working) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Remove")
+        } },
+    )
+
+    if (confirmingHideUser) AlertDialog(
+        onDismissRequest = { if (!working) confirmingHideUser = false },
+        title = { Text("Hide user") },
+        text = { Column {
+            Text("Hide this comment and all future comments from this user on the channel?")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        } },
+        dismissButton = { TextButton(onClick = { confirmingHideUser = false }, enabled = !working) { Text("Cancel") } },
+        confirmButton = { Button(onClick = {
+            val action = comment.hideUserAction ?: return@Button
+            working = true
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { YouTubeRepository.performCommentModerationAction(action) } }
+                    .onSuccess { confirmingHideUser = false; onChanged(null) }
+                    .onFailure { error = it.message ?: "Could not hide user" }
+                working = false
+            }
+        }, enabled = !working) {
+            if (working) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Hide user")
+        } },
+    )
 
     if (editing) AlertDialog(
         onDismissRequest = { if (!working) editing = false },

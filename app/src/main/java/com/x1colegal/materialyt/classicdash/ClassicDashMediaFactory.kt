@@ -142,8 +142,8 @@ internal object ClassicDashMediaFactory {
 
         // Live MPD (ANDROID_VR dashManifestUrl)
         val id = "${playback.videoId}-live-${preferredHeight}-${preferredAudioLang.orEmpty()}"
-        val videoBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-video.part"), growable = true)
-        val audioBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-audio.part"), growable = true)
+        val videoBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-video.part"), growable = true, retainBehindBytes = 32L * 1024 * 1024)
+        val audioBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-audio.part"), growable = true, retainBehindBytes = 4L * 1024 * 1024)
         val session = ClassicDashLiveSession(
             id = id,
             client = mediaHttpClient,
@@ -200,7 +200,7 @@ internal object ClassicDashMediaFactory {
         }
 
         val id = "$trackId-audio-live"
-        val audioBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-audio.part"), growable = true)
+        val audioBuf = SabrBuffer(SabrBuffer.MAX_BUFFER_BYTES, File(dir, "$id-audio.part"), growable = true, retainBehindBytes = 4L * 1024 * 1024)
         val session = ClassicDashLiveSession(
             id = id,
             client = mediaHttpClient,

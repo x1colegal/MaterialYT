@@ -35,7 +35,7 @@ object SabrMediaFactory {
         ModernSabrRegistry.destroyForVideo(videoId)
     }
 
-    fun create(info: SabrPlaybackInfo, video: SabrFormat, audio: SabrFormat, upstreamFactory: DataSource.Factory, initialStartMs: Long = 0L): MediaSource {
+    fun create(info: SabrPlaybackInfo, video: SabrFormat, audio: SabrFormat, upstreamFactory: DataSource.Factory, initialStartMs: Long = 0L, showStatus: Boolean = true): MediaSource {
         require(!video.audio && audio.audio)
         require(video.contentLength > 0 && audio.contentLength > 0) { "SABR formats have no content length" }
         AppLog.event(
@@ -82,8 +82,8 @@ object SabrMediaFactory {
             }) else null,
             requestHeaders = YouTubeRepository.mediaHeaders(info.serverAbrStreamingUrl),
         )
-        PlaybackLoadStatus.showInitial(info.videoId, "Getting init segments…")
-        ModernSabrRegistry.put(ModernSabrStream(id, config, null, HttpBackend.playbackClient(), initialStartMs = initialStartMs))
+        if (showStatus) PlaybackLoadStatus.showInitial(info.videoId, "Buffering media…")
+        ModernSabrRegistry.put(ModernSabrStream(id, config, null, HttpBackend.playbackClient(), initialStartMs = initialStartMs), replaceVideoId = info.videoId)
         val videoItem = MediaItem.fromUri(Uri.parse("sabrmodern://$id/video"))
         val audioItem = MediaItem.fromUri(Uri.parse("sabrmodern://$id/audio"))
         // SabrVideoSession rewrites every live tfdt relative to the first emitted fragment. Honour
@@ -166,7 +166,7 @@ object SabrMediaFactory {
                 YouTubeRepository.refreshWebSabrPoToken(info).let { it to decode(it) }
             }) else null,
         )
-        PlaybackLoadStatus.showInitial(info.videoId, "Getting init segments…")
+        PlaybackLoadStatus.showInitial(info.videoId, "Buffering media…")
         ModernSabrRegistry.put(ModernSabrStream(id, null, config, HttpBackend.playbackClient()))
         return ProgressiveMediaSource.Factory(ModernSabrDataSource.Factory(false))
             .createMediaSource(MediaItem.fromUri(Uri.parse("sabrmodern://$id/audio")))

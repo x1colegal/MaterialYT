@@ -48,9 +48,10 @@ internal class ClassicDashStream(
 internal object ClassicDashRegistry {
     private val streams = ConcurrentHashMap<String, ClassicDashStream>()
 
-    fun put(stream: ClassicDashStream) {
-        if (!stream.id.contains("-audio-")) {
-            val staleKeys = streams.keys.filter { it != stream.id && !it.contains("-audio-") }
+    fun put(stream: ClassicDashStream, replaceVideoId: String? = null) {
+        if (!replaceVideoId.isNullOrBlank()) {
+            val prefix = "$replaceVideoId-"
+            val staleKeys = streams.keys.filter { it != stream.id && it.startsWith(prefix) && !it.contains("-audio-") }
             for (key in staleKeys) {
                 streams.remove(key)?.destroy()
             }

@@ -34,9 +34,10 @@ internal class HlsHeroStream(
 internal object HlsHeroRegistry {
     private val streams = ConcurrentHashMap<String, HlsHeroStream>()
 
-    fun put(stream: HlsHeroStream) {
-        if (!stream.id.contains("-audio-")) {
-            val staleKeys = streams.keys.filter { it != stream.id && !it.contains("-audio-") }
+    fun put(stream: HlsHeroStream, replaceVideoId: String? = null) {
+        if (!replaceVideoId.isNullOrBlank()) {
+            val prefix = "$replaceVideoId-"
+            val staleKeys = streams.keys.filter { it != stream.id && it.startsWith(prefix) && !it.contains("-audio-") }
             for (key in staleKeys) {
                 streams.remove(key)?.destroy()
             }

@@ -22,6 +22,8 @@ object PlaybackPreferences {
     var musicVodTransport by mutableStateOf(VodTransport.SABR)
     var prioritizeQualityOverCodec by mutableStateOf(false)
     var showSabrBackoffDuringBuffering by mutableStateOf(false)
+    var shortsPreBuffer by mutableStateOf(true)
+    var shortsEarlierList by mutableStateOf(true)
 
     fun effectiveLiveTransport(): VodTransport = if (separateLiveTransport) liveTransport else vodTransport
     fun effectiveMusicTransport(): VodTransport = if (separateMusicTransport) musicVodTransport else vodTransport

@@ -24,10 +24,11 @@ internal class SabrBuffer private constructor(
     val file: File,
     preComplete: Boolean,
     private val growable: Boolean,
+    private val retainBehindBytes: Long = 0L,
 ) {
     /** A fresh (empty) buffer spooling to [file]; refuses an out-of-range length LOUDLY (see [lengthValid]). */
-    constructor(expectedLength: Long, file: File, growable: Boolean = false) :
-        this(expectedLength, file, preComplete = false, growable = growable)
+    constructor(expectedLength: Long, file: File, growable: Boolean = false, retainBehindBytes: Long = 0L) :
+        this(expectedLength, file, preComplete = false, growable = growable, retainBehindBytes = retainBehindBytes)
 
     init {
         require(lengthValid(expectedLength)) { "SABR contentLength out of range: $expectedLength" }
@@ -35,7 +36,9 @@ internal class SabrBuffer private constructor(
     }
 
     private val lock = Object()
-    private val raf = RandomAccessFile(file, if (preComplete) "r" else "rw")
+    private val chunked = !preComplete && retainBehindBytes > 0L
+    private val raf: RandomAccessFile? = if (chunked) null else RandomAccessFile(file, if (preComplete) "r" else "rw")
+    private val chunkFiles = TreeMap<Long, RandomAccessFile>()
     // Filled byte intervals [start, endExclusive), merged; the coverage map reads consult.
     private val intervals = TreeMap<Long, Long>()
     private var contiguous = 0L
@@ -50,14 +53,26 @@ internal class SabrBuffer private constructor(
             intervals[0L] = expectedLength
             contiguous = expectedLength
             complete = true
-        } else if (growable) {
-            // A live broadcast has no final content length. Start with an empty spool and let
-            // RandomAccessFile extend it as each newly produced fragment arrives.
-            raf.setLength(0L)
-        } else {
-            // Preallocate (sparse where the filesystem supports it) so positional writes never extend.
-            raf.setLength(expectedLength)
+        } else if (!chunked) {
+            val f = requireNotNull(raf)
+            if (growable) {
+                f.setLength(0L)
+            } else {
+                f.setLength(expectedLength)
+            }
         }
+    }
+
+    private fun chunkFile(chunkIdx: Long): File =
+        File(file.parentFile ?: File("."), "${file.name}.c$chunkIdx")
+
+    private fun chunkHandle(chunkIdx: Long, create: Boolean): RandomAccessFile? {
+        chunkFiles[chunkIdx]?.let { return it }
+        val cf = chunkFile(chunkIdx)
+        if (!create && !cf.exists()) return null
+        val handle = RandomAccessFile(cf, "rw")
+        chunkFiles[chunkIdx] = handle
+        return handle
     }
 
     /** Write [len] bytes from [src] at absolute [offset] in the reassembled stream. */
@@ -73,8 +88,26 @@ internal class SabrBuffer private constructor(
             if (writeLen <= 0) return
             val end = offset + writeLen
             try {
-                raf.seek(offset)
-                raf.write(src, from, writeLen)
+                if (chunked) {
+                    var pos = offset
+                    var srcOff = from
+                    var rem = writeLen
+                    while (rem > 0) {
+                        val cIdx = pos / EVICT_CHUNK_BYTES
+                        val cOff = pos % EVICT_CHUNK_BYTES
+                        val take = minOf(rem.toLong(), EVICT_CHUNK_BYTES - cOff).toInt()
+                        val h = requireNotNull(chunkHandle(cIdx, create = true))
+                        h.seek(cOff)
+                        h.write(src, srcOff, take)
+                        pos += take
+                        srcOff += take
+                        rem -= take
+                    }
+                } else {
+                    val f = requireNotNull(raf)
+                    f.seek(offset)
+                    f.write(src, from, writeLen)
+                }
             } catch (e: IOException) {
                 error = "spool write failed: ${e.message}"
                 lock.notifyAll()
@@ -160,17 +193,36 @@ internal class SabrBuffer private constructor(
         synchronized(lock) {
             if (coveredAtLocked(position)) {
                 val end = intervals.floorEntry(position).value
-                val n = minOf(length.toLong(), end - position).toInt()
+                var n = minOf(length.toLong(), end - position).toInt()
                 if (closed) throw IOException("SABR spool closed")
-                raf.seek(position)
-                var done = 0
-                while (done < n) {
-                    val r = raf.read(into, offset + done, n - done)
-                    if (r <= 0) throw IOException("SABR spool short read at $position")
-                    done += r
+                if (chunked) {
+                    val cIdx = position / EVICT_CHUNK_BYTES
+                    val cOff = position % EVICT_CHUNK_BYTES
+                    n = minOf(n.toLong(), EVICT_CHUNK_BYTES - cOff).toInt()
+                    val h = chunkHandle(cIdx, create = false)
+                        ?: throw IOException("SABR chunk $cIdx evicted at $position")
+                    h.seek(cOff)
+                    var done = 0
+                    while (done < n) {
+                        val r = h.read(into, offset + done, n - done)
+                        if (r <= 0) throw IOException("SABR chunk short read at $position")
+                        done += r
+                    }
+                } else {
+                    val f = requireNotNull(raf)
+                    f.seek(position)
+                    var done = 0
+                    while (done < n) {
+                        val r = f.read(into, offset + done, n - done)
+                        if (r <= 0) throw IOException("SABR spool short read at $position")
+                        done += r
+                    }
                 }
                 val readEnd = position + n
-                if (readEnd > lastReadEnd) lastReadEnd = readEnd
+                if (readEnd > lastReadEnd) {
+                    lastReadEnd = readEnd
+                    if (chunked) evictBehindLocked()
+                }
                 lock.notifyAll() // wake a demand-paced session
                 return n
             }
@@ -233,14 +285,56 @@ internal class SabrBuffer private constructor(
         }
     }
 
+    private fun evictBehindLocked() {
+        val cutoff = lastReadEnd - retainBehindBytes
+        if (cutoff <= EVICT_CHUNK_BYTES) return
+        val maxEvictChunk = (cutoff / EVICT_CHUNK_BYTES) - 1L
+        if (maxEvictChunk < 1L) return
+        val toEvict = chunkFiles.keys.filter { it in 1L..maxEvictChunk }
+        for (cIdx in toEvict) {
+            chunkFiles.remove(cIdx)?.let { runCatching { it.close() } }
+            runCatching { chunkFile(cIdx).delete() }
+            removeInterval(cIdx * EVICT_CHUNK_BYTES, (cIdx + 1L) * EVICT_CHUNK_BYTES)
+        }
+    }
+
+    private fun removeInterval(start: Long, end: Long) {
+        val floor = intervals.floorEntry(start)
+        if (floor != null && floor.value > start) {
+            val fk = floor.key
+            val fv = floor.value
+            intervals.remove(fk)
+            if (fk < start) intervals[fk] = start
+            if (fv > end) intervals[end] = fv
+        }
+        val overlapping = intervals.subMap(start, true, end, false).keys.toList()
+        for (k in overlapping) {
+            val v = intervals.remove(k)!!
+            if (v > end) intervals[end] = v
+        }
+    }
+
     /** Release the file handle; [deleteFile] removes the spool from disk (not for promoted cache files). */
     fun release(deleteFile: Boolean) {
+        val openChunks: List<RandomAccessFile>
+        val chunkIndices: List<Long>
         synchronized(lock) {
             closed = true
-            runCatching { raf.close() }
+            runCatching { raf?.close() }
+            openChunks = chunkFiles.values.toList()
+            chunkIndices = chunkFiles.keys.toList()
+            chunkFiles.clear()
             lock.notifyAll()
         }
-        if (deleteFile) runCatching { file.delete() }
+        openChunks.forEach { runCatching { it.close() } }
+        if (deleteFile) {
+            chunkIndices.forEach { runCatching { chunkFile(it).delete() } }
+            runCatching {
+                val prefix = "${file.name}.c"
+                file.parentFile?.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+            }
+            runCatching { file.delete() }
+        }
     }
 
     private fun addInterval(start: Long, end: Long) {
@@ -262,7 +356,8 @@ internal class SabrBuffer private constructor(
     companion object {
         // Disk-backed spool: the ceiling only refuses an absurd/bogus contentLength (multi-hour audio
         // and 2160p video tracks all fit far below it; RAM is untouched either way).
-        internal const val MAX_BUFFER_BYTES = 4L * 1024 * 1024 * 1024
+        internal const val MAX_BUFFER_BYTES = 64L * 1024 * 1024 * 1024
+        internal const val EVICT_CHUNK_BYTES = 4L * 1024 * 1024
 
         /** Whether [len] is a contentLength this buffer can hold — pre-check before constructing. */
         fun lengthValid(len: Long): Boolean = len in 1..MAX_BUFFER_BYTES

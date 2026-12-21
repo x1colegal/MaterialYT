@@ -38,8 +38,8 @@ internal class ModernSabrStream(
         val coldStartMs = if (requestedStartMs > 0L) (requestedStartMs - currentMarginMs).coerceAtLeast(0L) else 0L
         currentSessionStartMs = coldStartMs
         if (videoConfig != null) {
-            videoBuffer = SabrBuffer(videoConfig.videoFormat.contentLength, File(dir, "$id-video.part"), growable = isLive)
-            audioBuffer = SabrBuffer(videoConfig.audioFormat.contentLength, File(dir, "$id-audio.part"), growable = isLive)
+            videoBuffer = SabrBuffer(videoConfig.videoFormat.contentLength, File(dir, "$id-video.part"), growable = isLive, retainBehindBytes = 32L * 1024 * 1024)
+            audioBuffer = SabrBuffer(videoConfig.audioFormat.contentLength, File(dir, "$id-audio.part"), growable = isLive, retainBehindBytes = 4L * 1024 * 1024)
             if (coldStartMs > 0L) {
                 videoBuffer.resetDemandFrom(positionForTime(coldStartMs, videoConfig.durationMs, videoConfig.videoFormat.contentLength))
                 audioBuffer.resetDemandFrom(positionForTime(coldStartMs, videoConfig.durationMs, videoConfig.audioFormat.contentLength))
@@ -52,7 +52,7 @@ internal class ModernSabrStream(
         } else {
             val cfg = requireNotNull(audioConfig)
             videoBuffer = null
-            audioBuffer = SabrBuffer(cfg.format.contentLength, File(dir, "$id-audio.part"), growable = isLive)
+            audioBuffer = SabrBuffer(cfg.format.contentLength, File(dir, "$id-audio.part"), growable = isLive, retainBehindBytes = 4L * 1024 * 1024)
             if (coldStartMs > 0L) {
                 audioBuffer.resetDemandFrom(positionForTime(coldStartMs, cfg.durationMs, cfg.format.contentLength))
             }
@@ -263,10 +263,10 @@ internal class ModernSabrStream(
 
 internal object ModernSabrRegistry {
     private val streams = ConcurrentHashMap<String, ModernSabrStream>()
-    fun put(stream: ModernSabrStream) {
-        // Destroy any older Dual-Track video streams so previous videos do not keep draining in the background.
-        if (!stream.id.contains("-audio-")) {
-            val staleKeys = streams.keys.filter { it != stream.id && !it.contains("-audio-") }
+    fun put(stream: ModernSabrStream, replaceVideoId: String? = null) {
+        if (!replaceVideoId.isNullOrBlank()) {
+            val prefix = "$replaceVideoId-"
+            val staleKeys = streams.keys.filter { it != stream.id && it.startsWith(prefix) && !it.contains("-audio-") }
             for (key in staleKeys) {
                 streams.remove(key)?.destroy()
             }

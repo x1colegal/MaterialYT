@@ -9,9 +9,21 @@ All notable changes to MaterialYT are documented in this file.
 - Add **Show unavailable** toggle (`wgYCCAA=` / `wgYCCAE=`) in `PlaylistScreen` to display private, deleted, and unavailable videos in playlists and Watch Later (`WL`).
 - Add **Own-Channel Studio Videos** integration (`studio.youtube.com/youtubei/v1/creator/list_creator_videos`) on `isOwnChannel` `Videos` and `Shorts` tabs to show Private, Unlisted, Draft, Scheduled, and Blocked videos.
 - Add `statusLabel` (`• Private`, `• Unlisted`, `• Draft`, `• Scheduled`, `• Blocked`, `• Unavailable`, `• Deleted`) to video card metadata rows.
-- Add unread **Notifications badge** (`BadgedBox` + `notification/get_unseen_count`) on the YouTube Home bell icon.
+- Add unread **Notifications badge** (`CircleShape` + `notification/get_unseen_count`) on the YouTube Home bell icon.
+- Add **Multi-Account Google** support (`GoogleAccountStore`) with isolated per-account cookies, email/avatar display, 1-tap account switching popup, `Refresh sign-in`, `Manage Accounts`, `Sign in`, and `Sign out`.
+- Add **Creator Heart** badge display (`CreatorHeartBadge`) and **Heart comment** / **Remove heart** actions on comments and replies (`perform_comment_action`).
+- Add **`@` Mentions & Autocomplete** (`get_user_mention_suggestions` + `MentionHistoryStore` recent history) in Community Posts, comments, and replies, with clickable `@handle` links (including Unicode/accented characters) in comments, replies, descriptions, Shorts, and video titles.
+- Add **`Reply` button** on replies in both video and Community Post threads (prefilling `@user ` and focusing the composer, dismissing on keyboard close).
+- Add **Channel Moderator** actions (`Remove` / Hold for review in YouTube Studio and `Hide user from channel`) gated strictly by YouTube's server-side `DELETE` and `PERSON_CIRCLE_SLASH` action tokens (never shown on creator comments or confused with owned comments).
+- Add always-visible **Posts** tab on your own channel (`isOwnChannel`), even before creating your first post.
+- Add Shorts pre-buffering and earlier list loading toggles in Settings.
 
 ### Fixed
+- Fix **SABR & Shorts** playback stability: avoid destroying active streams in `ModernSabrRegistry`/`ClassicDashRegistry`/`HlsHeroRegistry`, add VOD read/call timeouts and cancel handling, reset Short position to `00:00` when switching back, and pause inactive Shorts.
+- Fix **PO Token / `CLEARTEXT`** errors by fetching `WEB` bootstrap with `WEB_PLAYER_UA`, bypassing cache on fresh PO token requests, reusing cached player JS, and upgrading `http://` redirects to `https://` in OkHttp.
+- Fix **Notifications badge** clipping/shape on the YouTube Home bell icon.
+- Fix **Account profile** parsing (`activeAccountHeaderRenderer` unwrapping) so account names and handles no longer render as raw JSON.
+- Fix **reply/comment bottom sheets** (`CommunityRepliesSheet`, `VideoCommentsSheet`, `CommentRepliesSheet`) staying open on top of the channel screen when tapping an `@handle`.
 - Force `en-US` locale (`PREF` `hl=en&gl=US` + `Accept-Language: en-US,en;q=0.9`) for consistent English Innertube tabs and labels, and fix Channel Home subscriber count JSON parsing.
 - Fix Channel **Store** (`verticalProductCardRenderer`), **Podcasts** (`LOCKUP_CONTENT_TYPE_PODCAST`), **Shows** (`gridShowRenderer`), **Playlists** pagination (`channelPageMore`), and nested channels, while eliminating the `Home` tab flash and `CancellationException` noise.
 - Fix `LazyColumn` deactivation crash (`measure is called on a deactivated node`) in `PlaylistScreen` and `MusicPlaylistScreen` during pull-to-refresh or filter changes.

@@ -87,7 +87,11 @@ internal class SabrVideoSession(
 ) : Runnable {
 
     @Volatile private var cancelled = false
-    fun cancel() { cancelled = true }
+    @Volatile private var activeCall: okhttp3.Call? = null
+    fun cancel() {
+        cancelled = true
+        activeCall?.cancel()
+    }
 
     // POST-count ceiling — a backstop against a pathological progressing-but-never-completing loop
     // (dry below is the real stall guard); derived from duration so a long video's legitimate drain
@@ -171,7 +175,15 @@ internal class SabrVideoSession(
         val requestClient = if (isLive) client.newBuilder()
             .callTimeout(LIVE_REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(LIVE_REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .build() else client
+            .build() else client.newBuilder()
+            .callTimeout(VOD_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(VOD_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+        val fallbackHttp1Client by lazy {
+            requestClient.newBuilder()
+                .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+                .build()
+        }
         var playerTimeMs = if (isLive) LIVE_EDGE_SENTINEL_MS else startTimeMs
         var liveTimelineAnchorMs: Long? = null
         var liveTimelineAnchoredAtElapsedMs: Long? = null
@@ -331,22 +343,43 @@ internal class SabrVideoSession(
                 .build()
             // An HTTP failure is NOT recorded as a client stall — a 403 is usually an expired URL, not
             // this client's fault; the error mark surfaces it and the refresh path re-resolves fresh.
+            val effectiveClient = if (!isLive && consecutiveNetworkErrors >= 1 &&
+                requestClient.protocols.contains(okhttp3.Protocol.HTTP_2)
+            ) {
+                AppLog.event("SABR video retrying with HTTP/1.1 video=${config.mediaId} iter=$iter consecutive=$consecutiveNetworkErrors")
+                fallbackHttp1Client
+            } else requestClient
+            val callStartedAt = android.os.SystemClock.elapsedRealtime()
             val bytes = try {
-                requestClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        val errBody = try { resp.body?.string() } catch (_: Exception) { null }
-                        val respHdrs = resp.headers.joinToString("; ") { "${it.first}=${it.second}" }
-                        val reqHdrs = req.headers.joinToString("; ") { "${it.first}=${it.second}" }
-                        AppLog.event("SABR video HTTP ${resp.code} msg=${resp.message} iter=$iter respHdrs=[$respHdrs] body=$errBody")
-                        AppLog.event("SABR video HTTP ${resp.code} req iter=$iter bodySize=${body.size} url=$requestUrl reqHdrs=[$reqHdrs]")
-                        failStream("HTTP ${resp.code}", stall = false); return
+                val call = effectiveClient.newCall(req)
+                activeCall = call
+                try {
+                    call.execute().use { resp ->
+                        val headersMs = android.os.SystemClock.elapsedRealtime() - callStartedAt
+                        if (!resp.isSuccessful) {
+                            val errBody = try { resp.body?.string() } catch (_: Exception) { null }
+                            val respHdrs = resp.headers.joinToString("; ") { "${it.first}=${it.second}" }
+                            val reqHdrs = req.headers.joinToString("; ") { "${it.first}=${it.second}" }
+                            AppLog.event("SABR video HTTP ${resp.code} msg=${resp.message} iter=$iter respHdrs=[$respHdrs] body=$errBody")
+                            AppLog.event("SABR video HTTP ${resp.code} req iter=$iter bodySize=${body.size} url=$requestUrl reqHdrs=[$reqHdrs]")
+                            failStream("HTTP ${resp.code}", stall = false); return
+                        }
+                        if (iter <= 2 || headersMs >= 2_000L) {
+                            AppLog.event(
+                                "SABR video HTTP resp video=${config.mediaId} iter=$iter code=${resp.code} " +
+                                    "protocol=${resp.protocol} headersMs=$headersMs"
+                            )
+                        }
+                        if (isLive) readLiveSabrRound(resp.body) else resp.body?.bytes() ?: ByteArray(0)
                     }
-                    if (isLive) readLiveSabrRound(resp.body) else resp.body?.bytes() ?: ByteArray(0)
+                } finally {
+                    activeCall = null
                 }
             } catch (e: java.io.IOException) {
                 if (cancelled) return
                 consecutiveNetworkErrors++
-                AppLog.event("SABR video HTTP transient network error video=${config.mediaId} iter=$iter consecutive=$consecutiveNetworkErrors error=${e.message} — retrying")
+                val elapsedMs = android.os.SystemClock.elapsedRealtime() - callStartedAt
+                AppLog.event("SABR video HTTP transient network error video=${config.mediaId} iter=$iter consecutive=$consecutiveNetworkErrors elapsedMs=$elapsedMs error=${e.javaClass.simpleName}:${e.message} — retrying")
                 if (isLive && consecutiveNetworkErrors >= LIVE_NETWORK_ERRORS_BEFORE_PLAYER_REFRESH) {
                     val refreshed = config.refreshPlayer?.let { refresh ->
                         runCatching { refresh() }
@@ -1211,6 +1244,8 @@ internal class SabrVideoSession(
         private const val TAG = "SabrVideoSession"
         private const val LIVE_EDGE_SENTINEL_MS = 9007199254740991L
         private const val LIVE_REQUEST_TIMEOUT_SECONDS = 12L
+        private const val VOD_READ_TIMEOUT_SECONDS = 8L
+        private const val VOD_CALL_TIMEOUT_SECONDS = 20L
         private const val STARTUP_EMPTY_LIMIT = 2
         private const val LIVE_NETWORK_ERRORS_BEFORE_PLAYER_REFRESH = 3
         private const val MAX_STARTUP_REFRESHES = 2

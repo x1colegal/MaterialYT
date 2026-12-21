@@ -40,9 +40,9 @@ The app renders its own native interface. Only Google sign-in is displayed throu
 - Infinite Home and search pagination while YouTube provides continuations
 - Infinite Recommended pagination in phone and tablet video players
 - Search results for videos, channels, and playlists
-- Channel pages with banners, authenticated Subscribe controls, `Videos`, `Shorts` (vertical 9:16 grid), `Live`, and `Posts` tabs with continuous pagination
-- **Subscriptions** feed (`Feed` + `Channels` list) and **Notifications** inbox (accessible from YouTube Home; full 3-dot menu with hide & channel opt-out actions, mark as read, and jump directly to videos, Shorts, channels, or posts while returning to Notifications on exit)
-- Responsive playlist pages with playable queues and previous/next controls
+- Channel pages with banners, authenticated Subscribe controls, **Home** (`Featured`, shelves, Shorts, Playlists), `Videos`, `Shorts` (vertical 9:16 grid), `Live`, and `Posts` tabs with continuous pagination (plus Private/Unlisted/Draft/Scheduled/Blocked videos with status badges on your own channel via YouTube Studio)
+- **Subscriptions** feed (`Feed` + `Channels` list) and **Notifications** inbox (accessible from YouTube Home with unread count badge; full 3-dot menu with hide & channel opt-out actions, mark as read, and jump directly to videos, Shorts, channels, or posts while returning to Notifications on exit)
+- Responsive playlist pages with playable queues, previous/next controls, and **Show unavailable** toggle to view and manage private/deleted videos
 - Native comments and replies with pagination, posting, editing, deletion, reporting, and owner moderation (`Remove`) on videos, Shorts, and Community Posts
 - Full Community Posts support: create/edit/delete posts, up to 10 photos, Text Polls, Image Polls, Quizzes (with explanations), Scheduled Posts, live poll/quiz voting with percentage bars, Like/Dislike reactions, fullscreen image viewer, reporting, and "Share in a Community Post" directly from the video player
 - 3-dot action menus on Home, Search, Subscriptions, Channel, Playlist, and Shorts cards (`Save to Watch later`, `Save to playlist`, `Share`, `Not interested`, `Don't recommend channel`, `Hide`, and `Report`)

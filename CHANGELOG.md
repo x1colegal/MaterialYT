@@ -2,6 +2,22 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.2] - 2026-12-21
+
+### Added
+- Add **Channel Home** tab (`Home` as the default first tab in `ChannelScreen`: `channelVideoPlayerRenderer`, `channelFeaturedContentRenderer`, `shelfRenderer`, `richShelfRenderer`, `reelShelfRenderer`).
+- Add **Show unavailable** toggle (`wgYCCAA=` / `wgYCCAE=`) in `PlaylistScreen` to display private, deleted, and unavailable videos in playlists and Watch Later (`WL`).
+- Add **Own-Channel Studio Videos** integration (`studio.youtube.com/youtubei/v1/creator/list_creator_videos`) on `isOwnChannel` `Videos` and `Shorts` tabs to show Private, Unlisted, Draft, Scheduled, and Blocked videos.
+- Add `statusLabel` (`• Private`, `• Unlisted`, `• Draft`, `• Scheduled`, `• Blocked`, `• Unavailable`, `• Deleted`) to video card metadata rows.
+- Add unread **Notifications badge** (`BadgedBox` + `notification/get_unseen_count`) on the YouTube Home bell icon.
+
+### Fixed
+- Force `en-US` locale (`PREF` `hl=en&gl=US` + `Accept-Language: en-US,en;q=0.9`) for consistent English Innertube tabs and labels, and fix Channel Home subscriber count JSON parsing.
+- Fix Channel **Store** (`verticalProductCardRenderer`), **Podcasts** (`LOCKUP_CONTENT_TYPE_PODCAST`), **Shows** (`gridShowRenderer`), **Playlists** pagination (`channelPageMore`), and nested channels, while eliminating the `Home` tab flash and `CancellationException` noise.
+- Fix `LazyColumn` deactivation crash (`measure is called on a deactivated node`) in `PlaylistScreen` and `MusicPlaylistScreen` during pull-to-refresh or filter changes.
+- Preserve `authorAvatar` and metadata across `videoDetailsCache` updates (`visionOsVodPlayback`, `sabrVodPlayback`, `cachePlayerLiveDetails`, `seedVideoDetails`, `parseItems`), and enrich Home Shorts author via `canonicalVideoMetadata`.
+- Dismiss keyboard/focus globally when closing the IME or tapping outside inputs (`KeyboardDismissContainer`), and upgrade text inputs to Compose Foundation `TextFieldState` (`AutoScrollOutlinedTextField`) for smooth selection edge-scrolling.
+
 ## [9.1] - 2026-12-20
 
 ### Added

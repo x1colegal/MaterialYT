@@ -34,16 +34,18 @@ The app renders its own native interface. Only Google sign-in is displayed throu
 ## YouTube
 
 - Personalized Home feed for signed-in accounts
-- History reading and watch-progress reporting
+- History reading, watch-progress reporting, and individual `X` removal for Watch History and Search History entries (plus server-side "Clear all" search history)
 - Resume partially watched History videos from YouTube's saved position
 - Restart completed History videos from `00:00`
 - Infinite Home and search pagination while YouTube provides continuations
 - Infinite Recommended pagination in phone and tablet video players
 - Search results for videos, channels, and playlists
-- Channel pages with banners, authenticated Subscribe controls, Videos, Shorts, and Community Posts
+- Channel pages with banners, authenticated Subscribe controls, `Videos`, `Shorts` (vertical 9:16 grid), `Live`, and `Posts` tabs with continuous pagination
+- **Subscriptions** feed (`Feed` + `Channels` list) and **Notifications** inbox (accessible from YouTube Home; full 3-dot menu with hide & channel opt-out actions, mark as read, and jump directly to videos, Shorts, channels, or posts while returning to Notifications on exit)
 - Responsive playlist pages with playable queues and previous/next controls
-- Native comments and replies with pagination, posting, editing, and deletion when YouTube exposes the required commands
-- Community Post content, comments, replies, and authenticated publishing actions
+- Native comments and replies with pagination, posting, editing, deletion, reporting, and owner moderation (`Remove`) on videos, Shorts, and Community Posts
+- Full Community Posts support: create/edit/delete posts, up to 10 photos, Text Polls, Image Polls, Quizzes (with explanations), Scheduled Posts, live poll/quiz voting with percentage bars, Like/Dislike reactions, fullscreen image viewer, reporting, and "Share in a Community Post" directly from the video player
+- 3-dot action menus on Home, Search, Subscriptions, Channel, Playlist, and Shorts cards (`Save to Watch later`, `Save to playlist`, `Share`, `Not interested`, `Don't recommend channel`, `Hide`, and `Report`)
 - Video details with description, views, likes, and publication date when available
 - Authenticated Like, Dislike, and Subscribe actions
 - Account channel and playlist access
@@ -94,7 +96,7 @@ Shorts relies on frequently changing internal Reel endpoints. Temporary feed or 
 - In-session PoToken renewal while stream protection is pending, preserving SABR state and already buffered media
 - One clean BotGuard runtime retry after a WebView initialization timeout
 - Separate adaptive audio and video selection
-- AVC, HEVC, VP9, and AV1 video preferences
+- AVC, VP9, and AV1 video preferences
 - MP4A and Opus audio preferences
 - Resolution, frame rate, codec, and bitrate information
 - Manual quality and playback-speed controls

@@ -2,6 +2,30 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.1] - 2026-12-20
+
+### Added
+- Add **Subscriptions** tab (`Subs`: `FEsubscriptions` feed with pagination + `FEchannels` subscribed channels list) when signed in.
+- Add **Notifications** screen (`FEnotifications_inbox` bell icon on YouTube Home) with unread indicators, pagination, full 3-dot contextual menu (`notification/record_interactions` & `notification/opt_out`), mark-as-read on tap, and direct navigation to videos, Shorts, channels, and Community Posts (returning to Notifications when exiting opened items).
+- Add 3-dot action menus (`MenuAndReportUi.kt`) across YouTube Home, Search, Subscriptions, Channel, Playlists, Shorts, and YT Music (`Save to Watch later`, `Save to playlist`, `Save to library`, `Add to liked songs`, `Go to album`, `Go to artist`, `Share`, `Not interested`, `Don't recommend channel` / `Hide artist recommendations`, `Hide`, and `Report`).
+- Add unified **Report** support (`flag/get_form` + `feedback` for feed cards, and `PAabuse_report` `get_panel` + `abuse_report_flow` `flow` with optional details for Video Player, Shorts, Community Posts, and Comments).
+- Add Community Posts, Polls, Image Polls, and Quizzes support directly on Home and native feeds (`FeedRow`).
+- Show an inline loading spinner (`CircularProgressIndicator`) on the `X` remove button while removing an item from Watch History or Search History.
+
+### Changed
+- Move **YT Music** to the center bottom navigation tab (`Home`, `Shorts`, `YT Music`, `Subs`, `Account`).
+- Replace Refresh buttons with **pull-to-refresh** (`PullToRefreshBox`) across Home, YT Music, Subscriptions, Playlists (YouTube & YT Music), History, Notifications, and Channel screens.
+- Format video card metadata into a compact gray line: `(channel) (verified) • (views) • (relative date)`.
+- Remove `HEVC` from `CodecChoice` options in Settings (YouTube does not serve HEVC streams).
+
+### Fixed
+- Fix **Add to liked songs** in YT Music using `WEB_REMIX` (`music.youtube.com/youtubei/v1/like/like` & `removelike`) so tracks save to Liked Music (`LM`).
+- Fix YT Music album (`MPREb_...`) loading via `musicShelfRenderer` with real album title, subtitle, and cover artwork, and deduplicate/prefetch YT Music playlist continuations.
+- Ensure **Watch later (`WL`)** and all account playlists (`FEplaylist_aggregation` continuations, `FElibrary`, and `FEmusic_liked_playlists`) load in Account → Playlists without placeholder video counts on `WL`.
+- Upgrade playlist covers to high resolution (`HighResPlaylistCover` + `parseItems()` `collectionThumbnailViewModel` / `thumbnails` fixes + `sqp`/`rs` stripping and cascade fallback).
+- Remove the `"Your Account"` title flash while loading `OwnAccountScreen`, and improve spacing in Subscriptions and YT Music.
+- Refresh live `pollRenderer` vote percentages and ratios for all options after voting in a community poll (`voteCommunityPoll`), and render a YouTube-style filled progress bar behind each poll option row.
+
 ## [9.0] - 2026-12-20 — Big Update
 
 ### Added

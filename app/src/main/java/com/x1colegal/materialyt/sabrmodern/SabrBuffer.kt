@@ -154,6 +154,9 @@ internal class SabrBuffer private constructor(
         }
     }
 
+    /** Current reader demand watermark (highest read or re-anchored seek position). */
+    fun demandWatermark(): Long = synchronized(lock) { lastReadEnd }
+
     /** Contiguous bytes available from 0. */
     fun available(): Long = synchronized(lock) { contiguous }
 
@@ -291,11 +294,13 @@ internal class SabrBuffer private constructor(
         val maxEvictChunk = (cutoff / EVICT_CHUNK_BYTES) - 1L
         if (maxEvictChunk < 1L) return
         val toEvict = chunkFiles.keys.filter { it in 1L..maxEvictChunk }
+        if (toEvict.isEmpty()) return
         for (cIdx in toEvict) {
             chunkFiles.remove(cIdx)?.let { runCatching { it.close() } }
             runCatching { chunkFile(cIdx).delete() }
             removeInterval(cIdx * EVICT_CHUNK_BYTES, (cIdx + 1L) * EVICT_CHUNK_BYTES)
         }
+        recomputeContiguous()
     }
 
     private fun removeInterval(start: Long, end: Long) {
@@ -349,8 +354,8 @@ internal class SabrBuffer private constructor(
     }
 
     private fun recomputeContiguous() {
-        val first = intervals.firstEntry() ?: return
-        if (first.key == 0L) contiguous = first.value
+        val first = intervals.firstEntry()
+        contiguous = if (first != null && first.key == 0L) first.value else 0L
     }
 
     companion object {

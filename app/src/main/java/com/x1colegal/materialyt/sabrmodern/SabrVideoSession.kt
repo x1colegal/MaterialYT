@@ -138,8 +138,13 @@ internal class SabrVideoSession(
         var liveTimescale = 0L
         fun state(): SabrMessages.TrackState? =
             if (lastSeq > 0) SabrMessages.TrackState(format, bufEndMs, lastSeq, firstMs, firstSeq) else null
-        /** This session's tail — its first written byte to contentLength — fully covered? */
-        fun tailDone(): Boolean = config.durationMs > 0L && firstOff >= 0 && buffer.coverageEndFrom(firstOff) >= format.contentLength
+        /** This session's tail — its non-evicted span to contentLength — fully covered? */
+        fun tailDone(): Boolean {
+            if (config.durationMs <= 0L || firstOff < 0) return false
+            if (buffer.coverageEndFrom(firstOff) >= format.contentLength) return true
+            val anchor = maxOf(firstOff, buffer.demandWatermark())
+            return buffer.coveredAt(anchor) && buffer.coverageEndFrom(anchor) >= format.contentLength
+        }
     }
 
     private fun prepared(rawUrl: String): String {

@@ -16,8 +16,8 @@ android {
         applicationId = "com.x1colegal.materialyt"
         minSdk = 21
         targetSdk = 36
-        versionCode = 230
-        versionName = "9.2"
+        versionCode = 231
+        versionName = "9.3"
     }
     signingConfigs {
         getByName("debug") {

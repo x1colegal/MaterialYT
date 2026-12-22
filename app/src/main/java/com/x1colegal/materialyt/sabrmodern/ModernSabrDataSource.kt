@@ -97,10 +97,12 @@ internal class ModernSabrStream(
         val now = SystemClock.elapsedRealtime()
         val hintedTarget = hintedPlaybackTimeMs?.takeIf { now - hintCreatedAtMs <= SEEK_HINT_TTL_MS }
 
-        // A normal DataSource reopen at the current frontier is not a seek. Let the live drain fill
-        // the tiny gap instead of cancelling it and turning ordinary playback into restart churn.
+        // A normal DataSource reopen at the current frontier is not a seek — but ONLY if the
+        // drain thread is actually still alive to fill it. After chunk eviction + tail completion
+        // (or a seek-back into an evicted gap), a dead session can never fill [position].
+        val sessionAlive = sessionThread?.isAlive == true
         val precedingEnd = requestedBuffer.coverageEndBefore(position)
-        if (precedingEnd > 0L && position - precedingEnd <= NEAR_FRONTIER_BYTES) {
+        if (sessionAlive && precedingEnd > 0L && position - precedingEnd <= NEAR_FRONTIER_BYTES) {
             requestedBuffer.raiseDemandTo(position)
             return
         }
@@ -143,7 +145,21 @@ internal class ModernSabrStream(
     @Synchronized
     fun ensureCoveragePossible(video: Boolean, position: Long) {
         val requestedBuffer = buffer(video)
-        if (position <= 0L || requestedBuffer.coveredAt(position) || requestedBuffer.failed()) return
+        if (position <= 0L || requestedBuffer.coveredAt(position) || requestedBuffer.failed() || requestedBuffer.isComplete()) return
+        if (sessionThread?.isAlive != true) {
+            val now = SystemClock.elapsedRealtime()
+            val hintedTarget = hintedPlaybackTimeMs?.takeIf { now - hintCreatedAtMs <= SEEK_HINT_TTL_MS }
+            val durationMs = videoConfig?.durationMs ?: audioConfig?.durationMs ?: 0L
+            val contentLength = requestedBuffer.expectedLength
+            val reported = reportedPlaybackTimeMs
+            val targetMs = hintedTarget
+                ?: if (reported != null && reported > 0L && !video) reported
+                else if (durationMs > 0L && contentLength > 0L) (position.coerceAtMost(contentLength) * durationMs / contentLength)
+                else (reported ?: 0L)
+            AppLog.event("SABR restarting exited session for uncovered gap id=$id video=$video position=$position targetMs=$targetMs")
+            restartAt(targetMs, video, position, "evicted-gap", marginMs = INITIAL_SEEK_MARGIN_MS)
+            return
+        }
         val initCovered = requestedBuffer.available()
         if (initCovered > 0L && position >= initCovered) {
             reaimIfLandedPast(video, position, "read")

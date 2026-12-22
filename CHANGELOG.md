@@ -2,6 +2,11 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.3] - 2026-12-22
+
+### Fixed
+- Fix **SABR seek-back after chunk eviction** failing with `incomplete drain` instead of re-buffering evicted gaps (update `SabrBuffer.recomputeContiguous()` on eviction, make `SabrVideoSession.tailDone()` eviction-aware, and restart finished/dead sessions in `ModernSabrDataSource.requestPosition()` / `ensureCoveragePossible()`).
+
 ## [9.2] - 2026-12-21
 
 ### Added

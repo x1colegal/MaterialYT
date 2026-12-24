@@ -8480,7 +8480,7 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
             return@LaunchedEffect
         }
         PlaybackLoadStatus.beginInitialLoad(videoId)
-        resumeStartMs = if (playlistIndex >= 0 || autoplayRequest) 0L else if (requestedStartMs > 0L || !YouTubeRepository.signedIn()) requestedStartMs else {
+        resumeStartMs = if (autoplayRequest) 0L else if (requestedStartMs > 0L || !YouTubeRepository.signedIn()) requestedStartMs else {
             runCatching { withContext(Dispatchers.IO) { YouTubeRepository.historyResumePosition(videoId) } }
                 .onFailure { AppLog.failure("history resume lookup video=$videoId", it) }
                 .getOrDefault(0L)

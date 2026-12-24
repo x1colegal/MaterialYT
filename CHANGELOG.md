@@ -2,6 +2,12 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.4] - 2026-12-23
+
+### Fixed
+- Show full message text (including `longMessage`, `subtitle`, `bodyText`, `secondaryText`, and accessibility label fallback) on subscriber **Notifications** instead of only the subscriber's name and avatar.
+- Resume videos opened from a **Playlist** at their saved Watch History position (keeping `00:00` only for auto-advance via `autoplayRequest`).
+
 ## [9.3] - 2026-12-22
 
 ### Fixed

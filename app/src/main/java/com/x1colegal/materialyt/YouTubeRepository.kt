@@ -1574,12 +1574,33 @@ object YouTubeRepository {
                     val nr = node.optJSONObject("notificationRenderer")
                         ?: node.optJSONObject("musicNotificationRenderer")
                     if (nr != null) {
-                        val message = (text(nr.opt("shortMessage"))
+                        val rawMessage = (text(nr.opt("shortMessage"))
                             ?: text(nr.opt("title"))
                             ?: text(nr.opt("message"))
-                            ?: text(nr.opt("text"))).orEmpty()
-                        val sentTime = (text(nr.opt("sentTimeText"))
-                            ?: text(nr.opt("subtitle"))).orEmpty()
+                            ?: text(nr.opt("text"))).orEmpty().trim()
+                        val sentTime = text(nr.opt("sentTimeText")).orEmpty().trim()
+                        val extraText = (text(nr.opt("subtitle"))
+                            ?: text(nr.opt("bodyText"))
+                            ?: text(nr.opt("secondaryText"))).orEmpty().trim()
+                        val longMessage = text(nr.opt("longMessage")).orEmpty().trim()
+                        val a11yLabel = (nr.optJSONObject("shortMessage")?.optJSONObject("accessibility")?.optJSONObject("accessibilityData")?.optString("label")
+                            ?: nr.optJSONObject("accessibility")?.optJSONObject("accessibilityData")?.optString("label")).orEmpty().trim()
+                        val message = when {
+                            longMessage.isNotBlank() && longMessage.length > rawMessage.length && longMessage.contains(rawMessage, ignoreCase = true) -> longMessage
+                            extraText.isNotBlank() && extraText != sentTime && !rawMessage.contains(extraText, ignoreCase = true) -> {
+                                if (extraText.first().isLowerCase()) "$rawMessage $extraText" else "$rawMessage • $extraText"
+                            }
+                            a11yLabel.isNotBlank() && a11yLabel.contains("subscrib", ignoreCase = true) && !rawMessage.contains("subscrib", ignoreCase = true) -> {
+                                a11yLabel.removeSuffix(sentTime).trim().trimEnd('.', ',', ';', ' ')
+                            }
+                            rawMessage.isNotBlank() &&
+                                nr.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId")?.startsWith("UC") == true &&
+                                nr.optJSONObject("videoThumbnail") == null &&
+                                nr.optJSONObject("foregroundThumbnail") == null &&
+                                !listOf("subscrib", "inscrev", "inscrit", "live", "stream", "upload", "post", "comment", "repl", "mention", "like", "shared").any { rawMessage.contains(it, ignoreCase = true) } ->
+                                "$rawMessage subscribed to you"
+                            else -> rawMessage
+                        }
                         val read = nr.optBoolean("read", true)
                         val avatar = (findThumbnail(nr.opt("thumbnail"))
                             ?: findThumbnail(nr.opt("authorThumbnail"))).orEmpty()

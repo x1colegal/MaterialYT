@@ -374,10 +374,20 @@ class MainActivity : ComponentActivity() {
             .onFailure { suppressNextAutoPip = false }
         window.decorView.postDelayed({ suppressNextAutoPip = false }, 1_500L)
     }
+    private fun isPipPlaying(p: ExoPlayer?): Boolean =
+        p != null && (p.isPlaying || (p.playWhenReady && p.playbackState != Player.STATE_ENDED))
+
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_PIP_TOGGLE) {
-                player?.let { if (it.isPlaying) it.pause() else it.play() }
+                player?.let {
+                    if (isPipPlaying(it)) {
+                        it.pause()
+                    } else {
+                        if (it.playbackState == Player.STATE_ENDED) it.seekTo(0L)
+                        it.play()
+                    }
+                }
                 updatePipAction()
             }
         }
@@ -649,7 +659,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pipParams(): PictureInPictureParams {
-        val playing = player?.isPlaying == true
+        val playing = isPipPlaying(player)
         val intent = PendingIntent.getBroadcast(this, 73, Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val action = RemoteAction(
@@ -682,11 +692,9 @@ class MainActivity : ComponentActivity() {
             // Reapply them after Android has created the PiP task so the window cannot
             // remain square or retain the previous video's shape.
             window.decorView.post {
-                currentVideoAspectRatio()?.let { ratio ->
-                    pipAspectRatio = ratio
-                    if (Build.VERSION.SDK_INT >= 26 && this.isInPictureInPictureMode) {
-                        setPictureInPictureParams(pipParams())
-                    }
+                currentVideoAspectRatio()?.let { pipAspectRatio = it }
+                if (Build.VERSION.SDK_INT >= 26 && this.isInPictureInPictureMode) {
+                    setPictureInPictureParams(pipParams())
                 }
             }
         } else {
@@ -8245,8 +8253,12 @@ private fun VideoScreen(activity: MainActivity, url: String, codec: CodecChoice,
                 val audio = selectedAudio?.sabrFormat ?: return
                 SabrMediaFactory.hintSeek(sabr, video, audio, newPosition.positionMs)
             }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                activity.updatePipAction()
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 playbackState = state
+                activity.updatePipAction()
                 AppLog.event(
                     "video player state video=$videoId state=${when (state) { Player.STATE_IDLE -> "IDLE"; Player.STATE_BUFFERING -> "BUFFERING"; Player.STATE_READY -> "READY"; Player.STATE_ENDED -> "ENDED"; else -> state.toString() }} " +
                         "position=${player.currentPosition} buffered=${player.bufferedPosition} duration=${player.duration} " +

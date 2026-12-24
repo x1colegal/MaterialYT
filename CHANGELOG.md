@@ -2,6 +2,11 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.5] - 2026-12-24
+
+### Fixed
+- Fix **Picture-in-Picture (PiP)** play/pause button getting stuck showing "Play" and ignoring taps (use `playWhenReady` / `STATE_ENDED` via `isPipPlaying()` in `pipReceiver` and `pipParams()`, and sync PiP action on `onPlayWhenReadyChanged` and `onPlaybackStateChanged`).
+
 ## [9.4] - 2026-12-23
 
 ### Fixed

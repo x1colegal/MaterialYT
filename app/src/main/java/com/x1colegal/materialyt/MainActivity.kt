@@ -3882,7 +3882,7 @@ private fun MusicPlayer(
                                     item { CommentPaginationFooter(commentsLoading, commentsContinuation, commentsError, ::loadMoreMusicComments) }
                                 }
                             }
-                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (lines.isEmpty()) item {
                                 Column {
                                     Text(lyricsError ?: if (lyrics == null) "Loading lyrics…" else "Lyrics unavailable", color = ComposeColor.White.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
@@ -3946,7 +3946,7 @@ private fun MusicPlayer(
                                 item { CommentPaginationFooter(commentsLoading, commentsContinuation, commentsError, ::loadMoreMusicComments) }
                             }
                         }
-                    } else if (page == 2) LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 160.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    } else if (page == 2) LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (lines.isEmpty()) item {
                             Column {
                                 Text(lyricsError ?: "Loading lyrics…", color = ComposeColor.White, style = MaterialTheme.typography.headlineSmall)
@@ -4338,7 +4338,7 @@ private fun MusicPlayerLegacy(activity: MainActivity, track: FeedItem, onPlayer:
             }
             Crossfade(showLyrics, label = "player page", modifier = Modifier.weight(1f)) { lyricsPage ->
                 if (lyricsPage) {
-                    LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 160.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         if (lines.isEmpty()) item { Column { Text(lyricsError ?: "Loading lyrics…", color = ComposeColor.White, style = MaterialTheme.typography.headlineSmall); if (lyricsError != null) TextButton(onClick = ::retryLyrics) { Text("Retry") } } }
                         else items(lines.size) { index ->
                             val isActive = index == currentLine

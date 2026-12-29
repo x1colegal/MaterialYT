@@ -2,6 +2,17 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.10] - 2026-12-29
+
+### Fixed
+- Tune **phone Lyrics** spacing (`start/end = 22.dp, top = 8.dp, bottom = 100.dp, spacedBy = 14.dp`, with `Modifier.fillMaxSize()`) so lines start cleanly near the top without excessive blank space or cramped margins.
+- Refine **tablet Lyrics** line spacing (`spacedBy = 14.dp` → `10.dp`, `bottom = 48.dp`, keeping the `12.dp` divider gap).
+
+## [9.9] - 2026-12-29
+
+### Fixed
+- Remove redundant top `contentPadding` (`16.dp` stacked on the divider's `12.dp`) in **tablet Lyrics** so lines start cleanly `12.dp` below the divider without an awkward gap.
+
 ## [9.8] - 2026-12-29
 
 ### Fixed

@@ -2,6 +2,12 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.8] - 2026-12-29
+
+### Fixed
+- Remove excessive vertical `contentPadding` on **tablet Lyrics** (`120.dp` → `top = 16.dp, bottom = 80.dp`) and replace the hardcoded `-300px` scroll offset with a viewport-proportional offset so active lines sit comfortably on low-density screens like the GT-P5200 (`160 dpi`).
+- Use smooth `animateScrollToItem` for Lyrics auto-scroll and add unified **color, alpha, and scale animations** (`animateColorAsState` + `animateFloatAsState` with `graphicsLayer`) on active lines for both **tablet and phone** Lyrics views.
+
 ## [9.7] - 2026-12-29
 
 ### Improved

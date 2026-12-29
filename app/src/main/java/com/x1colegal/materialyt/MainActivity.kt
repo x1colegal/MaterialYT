@@ -3715,11 +3715,8 @@ private fun MusicPlayer(
     }
     LaunchedEffect(currentLine, showLyrics, lines.size) {
         if (lines.isNotEmpty()) {
-            if (kotlin.math.abs(lyricsState.firstVisibleItemIndex - currentLine) > 6) {
-                lyricsState.scrollToItem(currentLine, -300)
-            } else {
-                lyricsState.animateScrollToItem(currentLine, -300)
-            }
+            val offset = -((lyricsState.layoutInfo.viewportSize.height * 0.25f).toInt()).coerceIn(0, 240)
+            lyricsState.animateScrollToItem(currentLine, offset)
         }
     }
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
@@ -3885,7 +3882,7 @@ private fun MusicPlayer(
                                     item { CommentPaginationFooter(commentsLoading, commentsContinuation, commentsError, ::loadMoreMusicComments) }
                                 }
                             }
-                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 120.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (lines.isEmpty()) item {
                                 Column {
                                     Text(lyricsError ?: if (lyrics == null) "Loading lyrics…" else "Lyrics unavailable", color = ComposeColor.White.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
@@ -3893,15 +3890,30 @@ private fun MusicPlayer(
                                 }
                             }
                             else items(lines.size) { index ->
-                                val lineColor by androidx.compose.animation.animateColorAsState(
-                                    if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f),
-                                    label = "tablet lyric color",
+                                val isActive = index == currentLine
+                                val lineAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                    if (isActive) 1f else 0.45f,
+                                    animationSpec = androidx.compose.animation.core.tween(320),
+                                    label = "tablet lyric alpha",
+                                )
+                                val lineScale by androidx.compose.animation.core.animateFloatAsState(
+                                    if (isActive) 1f else 0.88f,
+                                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = androidx.compose.animation.core.Spring.StiffnessLow),
+                                    label = "tablet lyric scale",
                                 )
                                 Text(
                                     lines[index].text,
-                                    Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
-                                    color = lineColor,
-                                    style = if (index == currentLine) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            alpha = lineAlpha
+                                            scaleX = lineScale
+                                            scaleY = lineScale
+                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                        }
+                                        .clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
+                                    color = ComposeColor.White,
+                                    style = MaterialTheme.typography.headlineSmall,
                                 )
                             }
                         }
@@ -3934,7 +3946,7 @@ private fun MusicPlayer(
                                 item { CommentPaginationFooter(commentsLoading, commentsContinuation, commentsError, ::loadMoreMusicComments) }
                             }
                         }
-                    } else if (page == 2) LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 220.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    } else if (page == 2) LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 160.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         if (lines.isEmpty()) item {
                             Column {
                                 Text(lyricsError ?: "Loading lyrics…", color = ComposeColor.White, style = MaterialTheme.typography.headlineSmall)
@@ -3942,15 +3954,30 @@ private fun MusicPlayer(
                             }
                         }
                         else items(lines.size) { index ->
-                            val lineColor by androidx.compose.animation.animateColorAsState(
-                                if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f),
-                                label = "phone lyric color",
+                            val isActive = index == currentLine
+                            val lineAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                if (isActive) 1f else 0.45f,
+                                animationSpec = androidx.compose.animation.core.tween(320),
+                                label = "phone lyric alpha",
+                            )
+                            val lineScale by androidx.compose.animation.core.animateFloatAsState(
+                                if (isActive) 1f else 0.88f,
+                                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = androidx.compose.animation.core.Spring.StiffnessLow),
+                                label = "phone lyric scale",
                             )
                             Text(
                                 lines[index].text,
-                                Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
-                                color = lineColor,
-                                style = if (index == currentLine) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                                Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = lineAlpha
+                                        scaleX = lineScale
+                                        scaleY = lineScale
+                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                    }
+                                    .clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
+                                color = ComposeColor.White,
+                                style = MaterialTheme.typography.headlineMedium,
                             )
                         }
                     } else if (page == 1) LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), modifier = Modifier.fillMaxSize()) {
@@ -4295,7 +4322,12 @@ private fun MusicPlayerLegacy(activity: MainActivity, track: FeedItem, onPlayer:
     val hasRealTiming = lines.any { it.startMs >= 0 }
     val currentLine = if (lines.isEmpty()) 0 else if (hasRealTiming) lines.indexOfLast { it.startMs in 0..position }.coerceAtLeast(0)
         else if (player.duration > 0) ((position.toDouble() / player.duration) * lines.size).toInt().coerceIn(lines.indices) else 0
-    LaunchedEffect(currentLine, showLyrics) { if (showLyrics && lines.isNotEmpty()) lyricsState.animateScrollToItem(currentLine, -300) }
+    LaunchedEffect(currentLine, showLyrics, lines.size) {
+        if (showLyrics && lines.isNotEmpty()) {
+            val offset = -((lyricsState.layoutInfo.viewportSize.height * 0.25f).toInt()).coerceIn(0, 240)
+            lyricsState.animateScrollToItem(currentLine, offset)
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         AsyncImage(track.thumbnail, null, Modifier.matchParentSize().blur(42.dp), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(ComposeColor.Black.copy(alpha = .62f)))
@@ -4306,9 +4338,35 @@ private fun MusicPlayerLegacy(activity: MainActivity, track: FeedItem, onPlayer:
             }
             Crossfade(showLyrics, label = "player page", modifier = Modifier.weight(1f)) { lyricsPage ->
                 if (lyricsPage) {
-                    LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 220.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    LazyColumn(state = lyricsState, contentPadding = PaddingValues(horizontal = 28.dp, vertical = 160.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         if (lines.isEmpty()) item { Column { Text(lyricsError ?: "Loading lyrics…", color = ComposeColor.White, style = MaterialTheme.typography.headlineSmall); if (lyricsError != null) TextButton(onClick = ::retryLyrics) { Text("Retry") } } }
-                        else items(lines.size) { index -> Text(lines[index].text, Modifier.clickable(enabled = lines[index].startMs >= 0) { player.seekTo(lines[index].startMs) }, color = if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f), style = if (index == currentLine) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge) }
+                        else items(lines.size) { index ->
+                            val isActive = index == currentLine
+                            val lineAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                if (isActive) 1f else 0.45f,
+                                animationSpec = androidx.compose.animation.core.tween(320),
+                                label = "mini lyric alpha",
+                            )
+                            val lineScale by androidx.compose.animation.core.animateFloatAsState(
+                                if (isActive) 1f else 0.88f,
+                                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = androidx.compose.animation.core.Spring.StiffnessLow),
+                                label = "mini lyric scale",
+                            )
+                            Text(
+                                lines[index].text,
+                                Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = lineAlpha
+                                        scaleX = lineScale
+                                        scaleY = lineScale
+                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                    }
+                                    .clickable(enabled = lines[index].startMs >= 0) { player.seekTo(lines[index].startMs) },
+                                color = ComposeColor.White,
+                                style = MaterialTheme.typography.headlineMedium,
+                            )
+                        }
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

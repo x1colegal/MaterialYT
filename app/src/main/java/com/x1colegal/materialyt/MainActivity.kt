@@ -3713,7 +3713,7 @@ private fun MusicPlayer(
             else 0
         }
     }
-    LaunchedEffect(currentLine, showLyrics) {
+    LaunchedEffect(currentLine, showLyrics, lines.size) {
         if (lines.isNotEmpty()) {
             if (kotlin.math.abs(lyricsState.firstVisibleItemIndex - currentLine) > 6) {
                 lyricsState.scrollToItem(currentLine, -300)
@@ -3885,14 +3885,25 @@ private fun MusicPlayer(
                                     item { CommentPaginationFooter(commentsLoading, commentsContinuation, commentsError, ::loadMoreMusicComments) }
                                 }
                             }
-                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        } else LazyColumn(state = lyricsState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 120.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             if (lines.isEmpty()) item {
                                 Column {
                                     Text(lyricsError ?: if (lyrics == null) "Loading lyrics…" else "Lyrics unavailable", color = ComposeColor.White.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
                                     if (lyricsError != null) TextButton(onClick = ::retryLyrics) { Text("Retry") }
                                 }
                             }
-                            else items(lines.size) { index -> Text(lines[index].text, Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) }, color = if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f), style = if (index == currentLine) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium) }
+                            else items(lines.size) { index ->
+                                val lineColor by androidx.compose.animation.animateColorAsState(
+                                    if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f),
+                                    label = "tablet lyric color",
+                                )
+                                Text(
+                                    lines[index].text,
+                                    Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
+                                    color = lineColor,
+                                    style = if (index == currentLine) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                                )
+                            }
                         }
                     }
                 }
@@ -3930,7 +3941,18 @@ private fun MusicPlayer(
                                 if (lyricsError != null) TextButton(onClick = ::retryLyrics) { Text("Retry") }
                             }
                         }
-                        else items(lines.size) { index -> Text(lines[index].text, Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) }, color = if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f), style = if (index == currentLine) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge) }
+                        else items(lines.size) { index ->
+                            val lineColor by androidx.compose.animation.animateColorAsState(
+                                if (index == currentLine) ComposeColor.White else ComposeColor.White.copy(alpha = .48f),
+                                label = "phone lyric color",
+                            )
+                            Text(
+                                lines[index].text,
+                                Modifier.clickable(enabled = lines[index].startMs >= 0) { AutoMusicService.seekTo(lines[index].startMs) },
+                                color = lineColor,
+                                style = if (index == currentLine) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                            )
+                        }
                     } else if (page == 1) LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), modifier = Modifier.fillMaxSize()) {
                         item {
                             Text(

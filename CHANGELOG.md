@@ -2,6 +2,16 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.7] - 2026-12-29
+
+### Improved
+- Replace `j2v8` + JS `meriyah`/`astring` (`yt.solver.*.min.js`) with native Rust **`ytdlp-ejs` (`SWC` + `quickjs-oxide`)** (`libytdlp_ejs_jni.so` for `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), shrinking native libs from **119.8 MB → 18.2 MB** unpacked (-85%) and dramatically speeding up `n`/`sig` challenge solving.
+- Persist `preprocessed_player` on disk (keyed by SHA-256 of `base.js`, keeping the 4 most recent) in `EjsChallengeSolver` with automatic cache-busting retry on error.
+
+### Fixed
+- Add `yt-dlp/ejs 0.9.0` XOR string-pool solver matching in the native `ytdlp-ejs` preprocessor to fix `Preprocess error: found 0 n functions` on newer YouTube `base.js` players.
+- Fix **tablet / Android 7.1.2 Lyrics auto-scroll & animation** by adding vertical `contentPadding` (`120.dp`), animated active-line color (`animateColorAsState`), and triggering scroll when `lines.size` updates.
+
 ## [9.6] - 2026-12-26
 
 ### Fixed

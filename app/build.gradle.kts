@@ -16,8 +16,8 @@ android {
         applicationId = "com.x1colegal.materialyt"
         minSdk = 21
         targetSdk = 36
-        versionCode = 234
-        versionName = "9.6"
+        versionCode = 235
+        versionName = "9.7"
     }
     signingConfigs {
         getByName("debug") {
@@ -46,35 +46,10 @@ android {
     packaging { resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*", "/META-INF/NOTICE*") }
 }
 
-val generateEjsAssets by tasks.registering {
-    val outputDir = layout.buildDirectory.dir("generated/ejsAssets")
-    outputs.dir(outputDir)
-    doLast {
-        val target = outputDir.get().asFile.apply { mkdirs() }
-        val files = mapOf(
-            "yt.solver.lib.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.lib.min.js", "e6fe4b2737342acc9d89fa5f92d396327f70e4eb440502559dd10698db4eeb92"),
-            "yt.solver.core.min.js" to Pair("https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.core.min.js", "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd91d86b4d304")
-        )
-        files.forEach { (name, source) ->
-            val destination = target.resolve(name)
-            val existingDigest = if (destination.exists()) {
-                MessageDigest.getInstance("SHA-256").digest(destination.readBytes()).joinToString("") { "%02x".format(it) }
-            } else ""
-            if (existingDigest != source.second) URI(source.first).toURL().openStream().use { input -> destination.outputStream().use(input::copyTo) }
-            val digest = MessageDigest.getInstance("SHA-256").digest(destination.readBytes()).joinToString("") { "%02x".format(it) }
-            check(digest == source.second) { "Unexpected SHA-256 for $name: $digest" }
-        }
-    }
-}
-
-android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/ejsAssets"))
-tasks.named("preBuild").configure { dependsOn(generateEjsAssets) }
-
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.2")
-    implementation("com.eclipsesource.j2v8:j2v8:6.2.1@aar")
     // This Compose line retains Android 5.0 (API 21) support.
     val composeBom = platform("androidx.compose:compose-bom:2024.09.03")
     implementation(composeBom)

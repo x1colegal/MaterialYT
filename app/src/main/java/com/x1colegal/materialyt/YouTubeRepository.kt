@@ -2359,17 +2359,29 @@ object YouTubeRepository {
         val base = channelUrl.substringBefore('?').trimEnd('/')
             .replace("https://music.youtube.com/", "https://www.youtube.com/")
         val pageUrl = "$base/posts?hl=en"
-        val htmlData = initialData(get(pageUrl))
+        val htmlData = initialData(get(pageUrl, userAgent = WEB_PLAYER_UA))
         val bootstrap = bootstrap(origin, "WEB")
-        var createParams = findString(htmlData, "createBackstagePostParams")
-            ?: findString(htmlData, "createPostParams")
+        fun extractCreateParams(data: JSONObject?): String? {
+            if (data == null) return null
+            val dialog = findObject(data, "backstagePostDialogRenderer")?.optJSONObject("backstagePostDialogRenderer")
+            val postsDialog = findObject(data, "postsCreationDialog")?.optJSONObject("postsCreationDialog")
+            return findString(data, "createBackstagePostParams")
+                ?: findString(data, "createPostParams")
+                ?: findString(dialog, "createCommentParams")
+                ?: findString(postsDialog, "createCommentParams")
+        }
+        var createParams = extractCreateParams(htmlData)
+        if (createParams == null) {
+            val communityData = runCatching { initialData(get("$base/community?hl=en", userAgent = WEB_PLAYER_UA)) }.getOrNull()
+            createParams = extractCreateParams(communityData)
+        }
         if (createParams == null) {
             val channelId = Regex("/channel/(UC[A-Za-z0-9_-]+)").find(base)?.groupValues?.getOrNull(1)
                 ?: findString(htmlData, "externalId")?.takeIf { it.startsWith("UC") }
                 ?: findString(htmlData, "channelId")?.takeIf { it.startsWith("UC") }
                 ?: ownChannelUrl().substringAfterLast("/").takeIf { it.startsWith("UC") }
             if (!channelId.isNullOrBlank()) {
-                val tabParams = findPostsTabParams(htmlData) ?: "EgVwb3N0c_IGBAoCEgA%3D"
+                val tabParams = (findPostsTabParams(htmlData) ?: "EgVwb3N0c_IGBAoCEgA=").replace("%3D", "=")
                 val browseData = runCatching {
                     post(
                         "$origin/youtubei/v1/browse?key=${bootstrap.key}",
@@ -2380,10 +2392,7 @@ object YouTubeRepository {
                         origin,
                     )
                 }.getOrNull()
-                createParams = findString(browseData, "createBackstagePostParams")
-                    ?: findString(browseData, "createPostParams")
-                    ?: findString(findObject(browseData, "backstagePostDialogRenderer"), "createCommentParams")
-                    ?: findString(findObject(browseData, "postsCreationDialog"), "createCommentParams")
+                createParams = extractCreateParams(browseData)
             }
         }
         if (createParams == null) {
@@ -6311,6 +6320,7 @@ object YouTubeRepository {
         val result = response.optJSONArray("actionResults")?.optJSONObject(0)
             ?: findNestedObjectValue(response, "actionResult")
         val status = result?.optString("status").orEmpty()
+        AppLog.event("creatorHeart heart=$heart actionPrefix=${action.take(12)} status=${status.ifBlank { "empty" }}")
         if (status.isNotBlank() && status != "STATUS_SUCCEEDED") {
             error(feedback(result) ?: status)
         }
@@ -6484,9 +6494,9 @@ object YouTubeRepository {
             if (isOwn && updateParams == null) {
                 AppLog.event("owned comment edit action missing renderer=legacy keys=${jsonKeySummary(root, legacy)}")
             }
-            val heartRenderer = findObject(legacy.opt("actionButtons"), "creatorHeartRenderer")
+            val heartRenderer = findObject(legacy.opt("actionButtons"), "creatorHeartRenderer")?.optJSONObject("creatorHeartRenderer")
             val creatorHeart = heartRenderer?.optBoolean("isHearted", false) == true
-            val creatorHeartAvatar = if (creatorHeart) findThumbnail(heartRenderer?.opt("creatorThumbnail")).orEmpty() else ""
+            val creatorHeartAvatar = findThumbnail(heartRenderer?.opt("creatorThumbnail")).orEmpty()
             val heartAction = findString(heartRenderer?.opt("heartEndpoint"), "action")
             val unheartAction = findString(heartRenderer?.opt("unheartEndpoint"), "action")
             return VideoComment(
@@ -6527,11 +6537,9 @@ object YouTubeRepository {
         val toolbarState = mutations[view.optString("toolbarStateKey")]
             ?.optJSONObject("engagementToolbarStateEntityPayload")
         val creatorHeart = toolbarState?.optString("heartState") == "TOOLBAR_HEART_STATE_HEARTED"
-        val creatorHeartAvatar = if (creatorHeart) {
-            highResolutionAvatarUrl(toolbar?.optString("creatorThumbnailUrl").orEmpty())
-        } else ""
-        val heartAction = findObject(toolbarSurface ?: root, "heartCommand")?.let { findString(it, "action") }
-        val unheartAction = findObject(toolbarSurface ?: root, "unheartCommand")?.let { findString(it, "action") }
+        val creatorHeartAvatar = highResolutionAvatarUrl(toolbar?.optString("creatorThumbnailUrl").orEmpty())
+        val heartAction = findObject(toolbarSurface ?: root, "heartCommand")?.optJSONObject("heartCommand")?.let { findString(it, "action") }
+        val unheartAction = findObject(toolbarSurface ?: root, "unheartCommand")?.optJSONObject("unheartCommand")?.let { findString(it, "action") }
         val commentSurface = mutations[view.optString("commentSurfaceKey")]
             ?.optJSONObject("commentSurfaceEntityPayload")
         val sharedPayload = mutations[view.optString("sharedKey")]

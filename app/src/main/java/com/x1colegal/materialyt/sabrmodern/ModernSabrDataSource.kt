@@ -118,11 +118,23 @@ internal class ModernSabrStream(
             return
         }
 
-        // Without a player hint, audio is the only safe estimator: its bitrate is approximately
-        // constant. A video-only byte ratio is invalid for VBR and must not cancel the A/V session.
+        // Without a player hint, audio is the safest estimator. However, when returning from
+        // lockscreen (or after the 15s hint TTL expires), audio may still be buffered while video
+        // hits an uncovered chunk — never stall forever waiting for an audio reopen that won't come.
         if (videoConfig != null && video) {
-            requestedBuffer.raiseDemandTo(position)
-            AppLog.event("SABR seek waiting for audio reference id=$id position=$position")
+            if (sessionAlive) {
+                requestedBuffer.raiseDemandTo(position)
+                AppLog.event("SABR seek waiting for audio reference id=$id position=$position")
+                val reported = reportedPlaybackTimeMs
+                if (reported == null || reported <= 0L) return
+                restartAt(reported, video = true, position = position, source = "reported-time", marginMs = currentMarginMs)
+                return
+            }
+            val durationMs = videoConfig.durationMs
+            val contentLength = requestedBuffer.expectedLength
+            val fallbackMs = reportedPlaybackTimeMs?.takeIf { it > 0L }
+                ?: if (durationMs > 0L && contentLength > 0L) (position.coerceAtMost(contentLength) * durationMs / contentLength) else 0L
+            restartAt(fallbackMs, video = true, position = position, source = "video-dead-session", marginMs = INITIAL_SEEK_MARGIN_MS)
             return
         }
         val durationMs = videoConfig?.durationMs ?: audioConfig?.durationMs ?: 0L

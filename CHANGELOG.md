@@ -2,6 +2,15 @@
 
 All notable changes to MaterialYT are documented in this file.
 
+## [9.6] - 2026-12-26
+
+### Fixed
+- Fix **SABR resume after long pause** dying with `incomplete drain` or HTTP `401`/`403`/`410` (refresh expired VOD endpoint/PO token on `IOException` and auth-expiry HTTP errors, and reset retry budgets after long `awaitDualDemand()` pauses without leaving SABR).
+- Fix **Community Post creation** failing with *"YouTube did not expose community post creation parameters"* on some accounts (fetch `/posts` and `/community` with `WEB_PLAYER_UA`, fix base64 `tabParams` `=`, and unwrap `backstagePostDialogRenderer` / `postsCreationDialog`).
+- Fix **Channel `Home` tab** becoming blank after switching to another tab and returning (cache `homePage` so `homeSections`, `items`, and `continuation` are restored immediately without being overwritten by other tabs).
+- Fix **Creator Heart** action sending a Like instead of a Heart (`unwrap` `heartCommand`, `unheartCommand`, and `creatorHeartRenderer` from `findObject(...)` parent objects).
+- Fix **infinite buffering after returning from lockscreen** in `ModernSabrDataSource.requestPosition()` when video requests an uncovered chunk after the 15s seek-hint TTL expires (fall back to `reportedPlaybackTimeMs` / proportional restart instead of waiting forever for an audio reference).
+
 ## [9.5] - 2026-12-24
 
 ### Fixed

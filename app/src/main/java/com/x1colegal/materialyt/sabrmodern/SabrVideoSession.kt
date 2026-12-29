@@ -288,8 +288,15 @@ internal class SabrVideoSession(
             }
             iter++
             // Demand pacing: pause only while BOTH tracks are comfortably ahead of their readers.
-            if (paceAheadVideoBytes > 0 || paceAheadAudioBytes > 0) awaitDualDemand()
+            val demandWaitMs = if (paceAheadVideoBytes > 0 || paceAheadAudioBytes > 0) awaitDualDemand() else 0L
             if (cancelled) return
+            if (demandWaitMs >= LONG_PAUSE_REFRESH_RESET_MS) {
+                dry = 0
+                consecutiveNetworkErrors = 0
+                backoffTimeMs = 0L
+                midStreamRefreshes = 0
+                AppLog.event("SABR video resumed after long pause video=${config.mediaId} pausedMs=$demandWaitMs")
+            }
             if (isLive) {
                 // Live player time is on the broadcast's absolute media clock. It must keep moving
                 // while ExoPlayer buffers; tying it only to currentPosition freezes SABR's playhead
@@ -367,6 +374,38 @@ internal class SabrVideoSession(
                             val reqHdrs = req.headers.joinToString("; ") { "${it.first}=${it.second}" }
                             AppLog.event("SABR video HTTP ${resp.code} msg=${resp.message} iter=$iter respHdrs=[$respHdrs] body=$errBody")
                             AppLog.event("SABR video HTTP ${resp.code} req iter=$iter bodySize=${body.size} url=$requestUrl reqHdrs=[$reqHdrs]")
+                            if (resp.code in setOf(401, 403, 410) && config.refreshPlayer != null && midStreamRefreshes < MAX_MIDSTREAM_REFRESHES) {
+                                midStreamRefreshes++
+                                AppLog.event("SABR video refreshing expired endpoint after HTTP ${resp.code} video=${config.mediaId} attempt=$midStreamRefreshes")
+                                val refreshed = runCatching { config.refreshPlayer?.invoke() }
+                                    .onFailure { AppLog.failure("SABR video endpoint refresh after HTTP ${resp.code}", it) }
+                                    .getOrNull()
+                                if (refreshed != null) {
+                                    url = refreshed.url
+                                    ustreamerConfig = refreshed.ustreamerConfig
+                                    (refreshed.poToken?.takeIf { it.isNotEmpty() } ?: refreshed.url.toHttpUrlOrNull()?.queryParameter("pot")?.let { pot ->
+                                        runCatching {
+                                            android.util.Base64.decode(
+                                                pot,
+                                                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+                                            )
+                                        }.getOrNull()?.takeIf { it.isNotEmpty() }
+                                    })?.let {
+                                        poToken = it
+                                        poTokenGeneration.incrementAndGet()
+                                    }
+                                    requestNumber = 0
+                                    cookie = null
+                                    ctxByType.clear()
+                                    ctxToSend.clear()
+                                    dry = 0
+                                    attestationStalls = 0
+                                    consecutiveNetworkErrors = 0
+                                    backoffTimeMs = 0L
+                                    lastProtectionRefreshStatus = 0
+                                    return@use null
+                                }
+                            }
                             failStream("HTTP ${resp.code}", stall = false); return
                         }
                         if (iter <= 2 || headersMs >= 2_000L) {
@@ -379,19 +418,22 @@ internal class SabrVideoSession(
                     }
                 } finally {
                     activeCall = null
-                }
+                } ?: continue
             } catch (e: java.io.IOException) {
                 if (cancelled) return
                 consecutiveNetworkErrors++
                 val elapsedMs = android.os.SystemClock.elapsedRealtime() - callStartedAt
                 AppLog.event("SABR video HTTP transient network error video=${config.mediaId} iter=$iter consecutive=$consecutiveNetworkErrors elapsedMs=$elapsedMs error=${e.javaClass.simpleName}:${e.message} — retrying")
-                if (isLive && consecutiveNetworkErrors >= LIVE_NETWORK_ERRORS_BEFORE_PLAYER_REFRESH) {
+                if (consecutiveNetworkErrors >= LIVE_NETWORK_ERRORS_BEFORE_PLAYER_REFRESH &&
+                    (isLive || midStreamRefreshes < MAX_MIDSTREAM_REFRESHES)
+                ) {
                     val refreshed = config.refreshPlayer?.let { refresh ->
                         runCatching { refresh() }
                             .onFailure { AppLog.failure("SABR live endpoint refresh after network errors", it) }
                             .getOrNull()
                     }
                     if (refreshed != null) {
+                        if (!isLive) midStreamRefreshes++
                         url = refreshed.url
                         ustreamerConfig = refreshed.ustreamerConfig
                         (refreshed.poToken?.takeIf { it.isNotEmpty() } ?: refreshed.url.toHttpUrlOrNull()?.queryParameter("pot")?.let { pot ->
@@ -967,14 +1009,19 @@ internal class SabrVideoSession(
      * user left) stops the spend. A short poll (not a cross-buffer wait) keeps this simple; the server
      * session survives the idle gaps (proven live with 90s pauses).
      */
-    private fun awaitDualDemand() {
+    private fun awaitDualDemand(): Long {
+        var waitStartedAt = 0L
         while (!cancelled) {
-            if (videoBuffer.failed() || audioBuffer.failed()) return
+            if (videoBuffer.failed() || audioBuffer.failed()) return 0L
             val vGap = videoBuffer.demandGap()
             val aGap = audioBuffer.demandGap()
-            if (vGap <= paceAheadVideoBytes || aGap <= paceAheadAudioBytes) return
+            if (vGap <= paceAheadVideoBytes || aGap <= paceAheadAudioBytes) {
+                return if (waitStartedAt > 0L) (android.os.SystemClock.elapsedRealtime() - waitStartedAt).coerceAtLeast(0L) else 0L
+            }
+            if (waitStartedAt == 0L) waitStartedAt = android.os.SystemClock.elapsedRealtime()
             Thread.sleep(150)
         }
+        return 0L
     }
 
     private fun stripDuplicateLiveInit(codec: String, segment: ByteArray): ByteArray =
@@ -1252,6 +1299,7 @@ internal class SabrVideoSession(
         private const val VOD_READ_TIMEOUT_SECONDS = 8L
         private const val VOD_CALL_TIMEOUT_SECONDS = 20L
         private const val STARTUP_EMPTY_LIMIT = 2
+        private const val LONG_PAUSE_REFRESH_RESET_MS = 120_000L
         private const val LIVE_NETWORK_ERRORS_BEFORE_PLAYER_REFRESH = 3
         private const val MAX_STARTUP_REFRESHES = 2
         private const val MAX_MIDSTREAM_REFRESHES = 3

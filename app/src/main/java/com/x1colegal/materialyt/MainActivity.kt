@@ -5226,6 +5226,7 @@ private fun ChannelDescriptionScreen(
 @Composable
 private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoice, audioCodec: AudioCodecChoice = AudioCodecChoice.MP4A, quality: QualityChoice, onPlayer: (ExoPlayer) -> Unit, openVideo: (String, List<FeedItem>, Int) -> Unit, onBack: () -> Unit) {
     var channel by remember { mutableStateOf<NativeChannelPage?>(null) }
+    var homePage by remember(url) { mutableStateOf<NativeChannelPage?>(null) }
     var channelItems by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var channelContinuation by remember { mutableStateOf<String?>(null) }
     var posts by remember { mutableStateOf<List<CommunityPost>>(emptyList()) }
@@ -5297,6 +5298,7 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
             val initialTab = if (it.availableTabs.any { (k, _) -> k == "home" } || it.homeSections.isNotEmpty()) "home"
             else it.availableTabs.firstOrNull()?.first ?: "videos"
             if (initialTab == "home") {
+                homePage = it
                 channelItems = it.items
                 channelContinuation = it.continuation
                 loadingTab = false
@@ -5311,7 +5313,13 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
         }.onFailure { if (it !is kotlinx.coroutines.CancellationException) error = it.message; loadingTab = false } }
     LaunchedEffect(selectedTab, postsRefreshKey) {
         val tab = selectedTab ?: return@LaunchedEffect
-        if (tab == "home" && postsRefreshKey == 0 && channel != null) return@LaunchedEffect
+        if (tab == "home" && postsRefreshKey == 0 && homePage != null) {
+            channel = homePage
+            channelItems = homePage!!.items
+            channelContinuation = homePage!!.continuation
+            loadingTab = false
+            return@LaunchedEffect
+        }
         error = null
         loadingMore = false
         loadingTab = true
@@ -5344,7 +5352,12 @@ private fun ChannelScreen(activity: MainActivity, url: String, codec: CodecChoic
                 runCatching {
                     withContext(Dispatchers.IO) { YouTubeRepository.channelPage(url, tab) }
                 }.onSuccess { page ->
-                    channel = page
+                    if (tab == "home") {
+                        homePage = page
+                        channel = page
+                    } else {
+                        channel = page.copy(homeSections = homePage?.homeSections ?: page.homeSections)
+                    }
                     channelItems = page.items
                     channelContinuation = page.continuation
                     loadingTab = false
@@ -7146,7 +7159,12 @@ private fun CommunityCommentActions(postId: String, comment: CommunityComment, i
                                 YouTubeRepository.toggleCreatorHeart(targetHeart, comment.heartAction, comment.unheartAction)
                             }
                         }.onSuccess { nextHeart ->
-                            onChanged(comment.copy(creatorHeart = nextHeart))
+                            val nextAvatar = if (nextHeart) {
+                                comment.creatorHeartAvatar.ifBlank {
+                                    withContext(Dispatchers.IO) { YouTubeRepository.currentAccountProfile()?.avatarUrl.orEmpty() }
+                                }
+                            } else comment.creatorHeartAvatar
+                            onChanged(comment.copy(creatorHeart = nextHeart, creatorHeartAvatar = nextAvatar))
                         }.onFailure { error = it.message ?: "Failed to update heart" }
                         working = false
                     }
@@ -10703,7 +10721,14 @@ private fun CommentActions(videoId: String, comment: VideoComment, isOwnVideo: B
                     val targetHeart = !comment.creatorHeart
                     scope.launch {
                         runCatching { withContext(Dispatchers.IO) { YouTubeRepository.toggleCreatorHeart(targetHeart, comment.heartAction, comment.unheartAction) } }
-                            .onSuccess { nextHeart -> onChanged(comment.copy(creatorHeart = nextHeart)) }
+                            .onSuccess { nextHeart ->
+                                val nextAvatar = if (nextHeart) {
+                                    comment.creatorHeartAvatar.ifBlank {
+                                        withContext(Dispatchers.IO) { YouTubeRepository.currentAccountProfile()?.avatarUrl.orEmpty() }
+                                    }
+                                } else comment.creatorHeartAvatar
+                                onChanged(comment.copy(creatorHeart = nextHeart, creatorHeartAvatar = nextAvatar))
+                            }
                             .onFailure { error = it.message ?: "Failed to update heart" }
                         working = false
                     }
